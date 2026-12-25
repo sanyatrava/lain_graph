@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from 'react';
 import { describeError, fetchGraph, retrySource } from '../api';
 import { buildDemo, buildDemoRetry, DEMO_DOMAIN } from '../demo';
 import { applyRetry, withSourceStatus } from '../graph/mergeGraph';
-import { fetchInvestigationGraph, startInvestigation } from '../investigations';
+import { fetchInvestigationNetwork, startInvestigation } from '../investigations';
 import type { InvestigationItem } from '../investigations';
 import type { RawGraph } from '../types';
 
@@ -98,8 +98,17 @@ export function useGraphData() {
 
       try {
         const data = await startInvestigation(d, ctrl.signal);
-        replaceGraph(data, d, false);
-        setStatus({ kind: 'ok', ms: performance.now() - t0, nodes: data.nodes.length, at: now() });
+        let graph = data;
+        if (data.meta?.investigationId) {
+          try {
+            const network = await fetchInvestigationNetwork(data.meta.investigationId);
+            if (network.nodes.length >= data.nodes.length) graph = network;
+          } catch {
+            /* новое расследование уже сохранено, можно показать его локальный граф */
+          }
+        }
+        replaceGraph(graph, d, false);
+        setStatus({ kind: 'ok', ms: performance.now() - t0, nodes: graph.nodes.length, at: now() });
         return { ok: true };
       } catch (e) {
         const duplicate = typeof e === 'object' && e !== null && 'status' in e && e.status === 409;
@@ -116,8 +125,7 @@ export function useGraphData() {
   const openInvestigation = useCallback(
     async (item: InvestigationItem): Promise<{ ok: boolean; message?: string }> => {
       try {
-        const data = await fetchInvestigationGraph(item.id);
-        if (!data) return { ok: false, message: 'Загрузка графа расследования пока не реализована на бэке.' };
+        const data = await fetchInvestigationNetwork(item.id);
         const withId: RawGraph = {
           ...data,
           meta: { sources: {}, ...data.meta, investigationId: data.meta?.investigationId ?? item.id },

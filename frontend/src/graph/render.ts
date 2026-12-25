@@ -237,6 +237,19 @@ export function drawScene(ctx: CanvasRenderingContext2D, p: DrawParams): DrawRes
   ctx.strokeStyle = 'rgba(255,255,255,0.35)';
   ctx.beginPath();
   for (const e of model.bridges) {
+    if (e.label.startsWith('cross-investigation')) continue;
+    const a = rn(e.from);
+    const b = rn(e.to);
+    if (!a || !b || a.a < 0.5 || b.a < 0.5) continue;
+    tracePath(ctx, a.x, a.y, b.x, b.y, false);
+  }
+  ctx.stroke();
+  ctx.setLineDash([10 / cam.k, 6 / cam.k]);
+  ctx.lineWidth = Math.max(1.6, 2.2 / cam.k);
+  ctx.strokeStyle = THEME.accent;
+  ctx.beginPath();
+  for (const e of model.bridges) {
+    if (!e.label.startsWith('cross-investigation')) continue;
     const a = rn(e.from);
     const b = rn(e.to);
     if (!a || !b || a.a < 0.5 || b.a < 0.5) continue;

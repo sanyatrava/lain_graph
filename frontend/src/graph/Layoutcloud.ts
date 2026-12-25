@@ -1,10 +1,10 @@
 import type { Cloud, Model, Point } from '../types';
 import type { Metrics } from './metrics';
 
-const GAP = 20; // зазор между соседними облаками: они не смешиваются
-const LEAF_PAD = 6; // запас вокруг точки
-const LEAF_GAP = 2; // зазор между точками внутри облака
-const CLUSTER_GAP = 160; // зазор между облаками связанных доменов
+const GAP = 8; // зазор между соседними облаками
+const LEAF_PAD = 4; // запас вокруг точки
+const LEAF_GAP = 1; // зазор между точками внутри облака
+const CLUSTER_GAP = 28; // зазор между облаками связанных доменов
 const SUNFLOWER_MIN = 9; // столько и больше одинаковых точек укладываем «подсолнухом»
 const SECTOR_MAX = 24; // до стольких разнородных детей раздаём секторы, больше: «подсолнух»
 const GOLDEN = Math.PI * (3 - Math.sqrt(5));
@@ -104,8 +104,8 @@ function placeAround(items: Item[], hub: Metrics): Map<string, Point> {
     });
   } else {
     const unit = Math.max(8, items.reduce((m, it) => Math.min(m, it.R), Infinity));
-    const s = unit * 1.08;
-    const rho0 = (hub.pill ? hub.h / 2 : hub.r) + unit;
+    const s = unit * 0.72;
+    const rho0 = (hub.pill ? hub.h / 2 : hub.r) + unit * 0.7;
     items.forEach((it, i) => {
       th[i] = i * GOLDEN;
       rho[i] = Math.max(Math.sqrt(rho0 * rho0 + s * s * i), rayClear(hs, th[i], it.shape, padOf(it)));

@@ -157,6 +157,8 @@ export function GraphCanvas({
     };
     st.current = s;
 
+    let draw: () => void = () => undefined;
+
     const resize = () => {
       const r = wrap.getBoundingClientRect();
       s.dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -172,6 +174,7 @@ export function GraphCanvas({
         s.centered = true;
       }
       s.dirty = true;
+      draw();
     };
     const ro = new ResizeObserver(resize);
     ro.observe(wrap);
@@ -278,7 +281,7 @@ export function GraphCanvas({
     canvas.addEventListener('wheel', onWheel, { passive: false });
 
     /* ───── цикл: рисуем только когда что-то изменилось ───── */
-    const draw = () => {
+    draw = () => {
       const res = drawScene(ctx, {
         w: s.w,
         h: s.h,

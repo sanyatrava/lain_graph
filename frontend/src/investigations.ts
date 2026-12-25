@@ -53,6 +53,16 @@ export async function fetchInvestigationGraph(id: number): Promise<RawGraph | nu
   return normalizeGraphPayload(await res.json());
 }
 
+export async function fetchInvestigationNetwork(activeId?: number): Promise<RawGraph> {
+  const query = activeId ? `?active_id=${encodeURIComponent(activeId)}` : '';
+  const res = await fetch(`${API_BASE}/network${query}`);
+  if (!res.ok) {
+    throw new Error(`Ошибка загрузки общей сети (${res.status})`);
+  }
+
+  return normalizeGraphPayload(await res.json());
+}
+
 export async function startInvestigation(domain: string, signal?: AbortSignal): Promise<RawGraph> {
   const res = await fetch(API_BASE, {
     method: 'POST',
