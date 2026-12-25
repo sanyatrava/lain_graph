@@ -57,10 +57,15 @@ export function applyRetry(
   let next = mergeGraph(base, patch, protectedId);
 
   const empty = source === 'crt.sh' && patch.nodes.filter((n) => n.id !== protectedId).length === 0;
+  const received = patch.status;
   next = withSourceStatus(
     next,
     source,
-    empty ? { ok: false, message: 'crt.sh снова не вернул поддомены', ms } : { ok: true, ms }
+    empty
+      ? { ok: false, message: 'crt.sh снова не вернул поддомены', ms }
+      : received
+        ? { ...received, ms: received.ms ?? ms }
+        : { ok: true, ms }
   );
 
   // та же ручка могла прогнать HTTP-проверку новых поддоменов

@@ -1,4 +1,4 @@
-import type { Edge, MNode, Model, RawGraph, RawNode } from '../types';
+import type { Edge, MNode, Model, RawGraph, RawLink, RawNode } from '../types';
 import { getGroup } from '../groups';
 
 /** Если у узла этих групп есть собственные дети, он считается «связанным доменом» и получает свой ствол или лук */
@@ -19,17 +19,81 @@ export const EMPTY_MODEL: Model = {
   byGroup: new Map(),
 };
 
+function normalizedOwner(value: string): string {
+  return value.trim().replace(/\s+/g, ' ');
+}
+
+function ownerValues(value: string): string[] {
+  return value
+    .split(/\s*,\s*/)
+    .map((part) => normalizedOwner(part.replace(/^AS\d+\s+/i, '')))
+    .filter((part) => part && !/^AS\d+$/i.test(part));
+}
+
+function addOwnershipNodes(raw: RawGraph): { nodes: RawNode[]; links: RawLink[] } {
+  const nodes = [...raw.nodes];
+  const links = [...raw.links];
+  const ids = new Set(nodes.map((node) => node.id));
+  const linksSeen = new Set(links.map((link) => `${link.source}|${link.target}|${link.label}`));
+  const owners = new Map<string, RawNode>();
+
+  const addNode = (id: string, label: string, group: string, details: Record<string, string>) => {
+    if (!owners.has(id) && !ids.has(id)) {
+      const node = { id, label, group, title: label, details };
+      owners.set(id, node);
+      nodes.push(node);
+      ids.add(id);
+    }
+  };
+
+  for (const node of raw.nodes) {
+    if (!node.details || !['asn', 'prefix'].includes(node.group)) continue;
+
+    const organization = Object.entries(node.details).find(([key]) => /организац|organization|owner|org[-_ ]?id/i.test(key))?.[1];
+    if (organization) {
+      for (const value of ownerValues(organization)) {
+        if (value && !/^(n\/a|unknown|не определён)$/i.test(value)) {
+          const ownerId = `org:${value.toLowerCase()}`;
+          addNode(ownerId, value, 'org', { Организация: value, Связь: 'Общий владелец инфраструктуры' });
+          const linkKey = `${node.id}|${ownerId}|Owner`;
+          if (!linksSeen.has(linkKey)) {
+            links.push({ source: node.id, target: ownerId, label: 'Owner' });
+            linksSeen.add(linkKey);
+          }
+        }
+      }
+    }
+
+    const emails = Object.entries(node.details)
+      .filter(([key]) => /email|e-mail|почт|контакт/i.test(key))
+      .flatMap(([, value]) => value.match(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/g) ?? []);
+    for (const email of emails) {
+      const value = email.toLowerCase();
+      const emailId = `email:${value}`;
+      addNode(emailId, email, 'email', { Email: email, Связь: 'Контакт регистратора' });
+      const linkKey = `${node.id}|${emailId}|Admin`;
+      if (!linksSeen.has(linkKey)) {
+        links.push({ source: node.id, target: emailId, label: 'Admin' });
+        linksSeen.add(linkKey);
+      }
+    }
+  }
+
+  return { nodes, links };
+}
+
 /** `primaryId`: домен, который искали. Он становится основным корнем, даже если у него нет группы root */
 export function buildModel(raw: RawGraph, primaryId?: string): Model {
   /* 1. Узлы и связи без дублей */
+  const ownership = addOwnershipNodes(raw);
   const rawById = new Map<string, RawNode>();
-  for (const n of raw.nodes) {
+  for (const n of ownership.nodes) {
     if (!rawById.has(n.id)) rawById.set(n.id, n);
   }
 
   const seen = new Set<string>();
   const links: Edge[] = [];
-  for (const l of raw.links) {
+  for (const l of ownership.links) {
     if (l.source === l.target || !rawById.has(l.source) || !rawById.has(l.target)) continue;
     const key = `${l.source}|${l.target}|${l.label}`;
     if (seen.has(key)) continue;

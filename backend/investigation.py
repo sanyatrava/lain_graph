@@ -2,12 +2,44 @@
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, status
+from pydantic import BaseModel
 from rich.console import Console
 
 from services.repository.uow import UnitOfWork
+from services.service import dns_discover_graph
 
 router = APIRouter(tags=["INVESTIGATION"])
 console = Console()
+
+
+class InvestigationStart(BaseModel):
+    domain: str
+
+
+@router.post("", status_code=status.HTTP_201_CREATED)
+async def start_investigation(payload: InvestigationStart) -> dict[str, Any]:
+    domain = payload.domain.strip().lower().rstrip(".")
+    if not domain:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Укажи домен для расследования")
+
+    async with UnitOfWork() as uow:
+        existing = await uow.investigation.get_all_investigations_repo()
+
+    duplicate = next(
+        (item for item in existing if str(item.get("root_entity_value", "")).strip().lower().rstrip(".") == domain),
+        None,
+    )
+    if duplicate:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Расследование для {domain} уже существует, открой его из списка",
+        )
+
+    try:
+        return await dns_discover_graph(domain)
+    except Exception as exc:
+        console.print_exception()
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Не удалось начать расследование: {exc}")
 
 
 @router.get("")

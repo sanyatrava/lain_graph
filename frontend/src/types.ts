@@ -42,6 +42,8 @@ export interface GraphPatch {
   links: RawLink[];
   /** Статус HTTP-проверки, если ручка её тоже выполняла */
   probe?: SourceStatus;
+  /** Статус самого повторённого источника */
+  status?: SourceStatus;
 }
 
 /* ───────────── Модель графа ───────────── */

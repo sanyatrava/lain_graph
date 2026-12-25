@@ -3,7 +3,6 @@ import type { CanvasApi, FocusRequest } from './components/GraphCanvas';
 import { GraphCanvas } from './components/GraphCanvas';
 import { Icon } from './components/Icon';
 import { LeftPanel } from './components/LeftPanel';
-import type { LeftTab } from './components/LeftPanel';
 import { RightPanel } from './components/RightPanel';
 import { Toast } from './components/Toast';
 import { TopControls } from './components/TopControls';
@@ -42,9 +41,7 @@ function mergeExpanded(prev: Set<string>, oldModel: Model, next: Model): Set<str
 }
 
 export default function App() {
-  const { raw, graphKey, domain: loadedDomain, status, retrying, load, loadDemo, cancel, retry, openInvestigation } = useGraphData();
-  const [domain, setDomain] = useState('github.com');
-  const [tab, setTab] = useState<LeftTab>('search');
+  const { raw, graphKey, domain: loadedDomain, status, retrying, start, loadDemo, retry, openInvestigation } = useGraphData();
   const [mode, setMode] = useState<LayoutMode>('tree');
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
@@ -123,10 +120,9 @@ export default function App() {
     async (item: InvestigationItem) => {
       const res = await openInvestigation(item);
       if (res.ok) {
-        setDomain(item.domain);
-        setTab('search');
+        say(`Открыто расследование ${item.domain}`);
       } else {
-        say(res.message ?? 'Не удалось открыть расследование.');
+        say(res.message ?? 'Не удалось открыть расследование');
       }
     },
     [openInvestigation, say]
@@ -157,14 +153,9 @@ export default function App() {
       <aside style={drawer(leftOpen, LEFT_W, 'left')}>
         <div style={{ width: LEFT_W, height: '100%' }}>
           <LeftPanel
-            tab={tab}
-            onTab={setTab}
             onHide={() => setLeftOpen(false)}
-            domain={domain}
-            onDomainChange={setDomain}
-            onSubmit={() => void load(domain)}
+            onStart={start}
             onDemo={loadDemo}
-            onCancel={cancel}
             status={status}
             sources={sources}
             retrying={retrying}
@@ -232,9 +223,9 @@ export default function App() {
               pointerEvents: 'none',
             }}
           >
-            Введите домен в меню слева и нажмите «Найти».
+            Введи домен в меню слева и начни новое расследование
             <br />
-            Без сервера можно открыть демо-данные.
+            Можно открыть демо-расследование без сервера
           </div>
         )}
 

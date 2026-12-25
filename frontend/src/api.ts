@@ -108,6 +108,12 @@ async function readJson(response: Response): Promise<Rec> {
   return isRec(body) ? body : {};
 }
 
+export function normalizeGraphPayload(payload: unknown): RawGraph {
+  const body = isRec(payload) ? payload : {};
+  if (!Array.isArray(body.nodes) || !Array.isArray(body.links)) throw new Error('В ответе нет nodes или links');
+  return { nodes: normalizeNodes(body.nodes), links: normalizeLinks(body.links), meta: normalizeMeta(body.meta) };
+}
+
 /* ───────────── Запросы ───────────── */
 
 export async function fetchGraph(domain: string, signal: AbortSignal): Promise<RawGraph> {
@@ -120,13 +126,11 @@ export async function fetchGraph(domain: string, signal: AbortSignal): Promise<R
   }
   // бэк отдаёт ошибки со статусом 200 и полем error
   if (typeof body.error === 'string' && body.error) throw new Error(body.error);
-  if (!Array.isArray(body.nodes) || !Array.isArray(body.links)) throw new Error('В ответе нет nodes или links');
-
-  return { nodes: normalizeNodes(body.nodes), links: normalizeLinks(body.links), meta: normalizeMeta(body.meta) };
+  return normalizeGraphPayload(body);
 }
 
 /**
- * Повторная попытка одного источника: GET /api/retry/{path}?domain=...&investigation_id=...
+ * Повторная попытка одного источника через общий эндпоинт GET /api/retry/{path}
  * Ответ: { nodes, links, data }, где data это статус HTTP-проверки (если она выполнялась).
  */
 export async function retrySource(
@@ -144,7 +148,7 @@ export async function retrySource(
   const response = await fetch(url, { signal });
   const body = await readJson(response);
 
-  if (response.status === 404) throw new Error(`Ручка /api/retry/${path} пока не реализована на бэке.`);
+  if (response.status === 404) throw new Error(`Источник ${sourceInfo(source).title} пока не поддерживает повторный запрос`);
   if (!response.ok) {
     const detail = typeof body.detail === 'string' ? `: ${body.detail}` : '';
     throw new Error(`Бэкенд ответил HTTP ${response.status}${detail}`);
@@ -154,6 +158,7 @@ export async function retrySource(
   return {
     nodes: normalizeNodes(body.nodes),
     links: normalizeLinks(body.links),
-    probe: normalizeStatus(body.data) ?? undefined,
+    status: normalizeStatus(body.data) ?? undefined,
+    probe: source === 'crt.sh' ? normalizeStatus(body.probe) ?? undefined : undefined,
   };
 }

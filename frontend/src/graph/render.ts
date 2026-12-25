@@ -107,6 +107,31 @@ function overlaps(a: Rect, list: Rect[]): boolean {
   return false;
 }
 
+function cloudSeed(id: string): number {
+  let value = 2166136261;
+  for (let i = 0; i < id.length; i++) value = Math.imul(value ^ id.charCodeAt(i), 16777619);
+  return (value >>> 0) / 4294967295;
+}
+
+function traceCloud(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, id: string): void {
+  const count = 14;
+  const seed = cloudSeed(id);
+  const points = Array.from({ length: count }, (_, i) => {
+    const angle = (i / count) * Math.PI * 2;
+    const wobble = 0.88 + 0.1 * Math.sin(seed * 19 + i * 2.37) + 0.035 * Math.cos(seed * 7 + i);
+    return { x: x + Math.cos(angle) * r * wobble, y: y + Math.sin(angle) * r * wobble };
+  });
+  const first = { x: (points[0].x + points[1].x) / 2, y: (points[0].y + points[1].y) / 2 };
+  ctx.beginPath();
+  ctx.moveTo(first.x, first.y);
+  for (let i = 1; i <= count; i++) {
+    const point = points[i % count];
+    const next = points[(i + 1) % count];
+    ctx.quadraticCurveTo(point.x, point.y, (point.x + next.x) / 2, (point.y + next.y) / 2);
+  }
+  ctx.closePath();
+}
+
 /** Размер узла для проверки попадания и подписей */
 export function badgeCenter(r: RNode, m: Metrics): { x: number; y: number } {
   return { x: r.x + m.r + 3, y: r.y - m.r - 3 };
@@ -119,6 +144,26 @@ export function drawScene(ctx: CanvasRenderingContext2D, p: DrawParams): DrawRes
 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = THEME.canvas;
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = 'rgba(126,145,168,0.055)';
+  ctx.lineWidth = 1;
+  const grid = 44;
+  for (let x = (cam.x % grid + grid) % grid; x < w; x += grid) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, h);
+    ctx.stroke();
+  }
+  for (let y = (cam.y % grid + grid) % grid; y < h; y += grid) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(w, y);
+    ctx.stroke();
+  }
+  const vignette = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.12, w / 2, h / 2, Math.max(w, h) * 0.78);
+  vignette.addColorStop(0, 'rgba(0,0,0,0)');
+  vignette.addColorStop(1, 'rgba(0,0,0,0.28)');
+  ctx.fillStyle = vignette;
   ctx.fillRect(0, 0, w, h);
   if (!layout) return { selected: null };
 
@@ -145,16 +190,17 @@ export function drawScene(ctx: CanvasRenderingContext2D, p: DrawParams): DrawRes
       g.addColorStop(0.65, rgba(color, 0.03 + 0.06 * strength));
       g.addColorStop(1, rgba(color, 0));
       ctx.globalAlpha = hub.a;
-      ctx.beginPath();
-      ctx.arc(hub.x, hub.y, c.r, 0, Math.PI * 2);
+      traceCloud(ctx, hub.x, hub.y, c.r, c.id);
       ctx.fillStyle = g;
       ctx.fill();
-      // у облаков групп и веток есть тонкая граница, у общего облака основного домена нет
+      ctx.save();
       if (!isRootCloud) {
         ctx.lineWidth = 1 / cam.k;
         ctx.strokeStyle = rgba(color, 0.1 + 0.1 * strength);
+        ctx.setLineDash([5 / cam.k, 8 / cam.k]);
         ctx.stroke();
       }
+      ctx.restore();
     }
     ctx.globalAlpha = 1;
   }

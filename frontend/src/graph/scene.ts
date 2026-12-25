@@ -1,10 +1,10 @@
 import type { Model, Point } from '../types';
 
-const SPRING_K = 0.08; // жёсткость пружины
-const SPRING_DAMP = 0.8; // затухание: чем ближе к 1, тем дольше «плавают»
+const SPRING_K = 0.075; // жёсткость пружины
+const SPRING_DAMP = 0.82; // затухание
 const FADE = 0.15; // скорость появления и исчезновения
 const DRIFT_MAX_NODES = 700; // при большем числе узлов лёгкое покачивание отключается
-const MAX_V = 14;
+const MAX_V = 18;
 
 export interface RNode {
   id: string;
@@ -25,6 +25,8 @@ export interface RNode {
   amp: number;
   /** Насколько узел «лёгкий»: листья реагируют на движение сильнее, чем крупные узлы */
   light: number;
+  /** Примерный радиус тела для локального раздвижения соседей */
+  size: number;
 }
 
 /**
@@ -50,6 +52,7 @@ export class Scene {
       const parent = n?.parent ?? null;
       const isRoot = parent === null;
       const hub = !!n && (n.kind === 'group' || n.children.length > 0);
+      const size = isRoot ? 34 : n?.kind === 'group' ? 23 : n?.children.length ? 17 : 10;
 
       const existing = this.nodes.get(id);
       if (existing) {
@@ -57,6 +60,7 @@ export class Scene {
         existing.ty = t.y;
         existing.vis = true;
         existing.parent = parent;
+        existing.size = size;
         continue;
       }
       const from = this.spawnPoint(model, id, layout) ?? t;
@@ -75,6 +79,7 @@ export class Scene {
         freq: 0.55 + Math.random() * 0.5,
         amp: isRoot ? 1.2 : hub ? 1.9 : 2.6,
         light: isRoot ? 0.15 : hub ? 0.45 : 1,
+        size,
       });
     }
 
@@ -132,6 +137,35 @@ export class Scene {
   step(now: number): boolean {
     const t = now / 1000;
     let active = false;
+
+    const visible = [...this.nodes.values()].filter((node) => node.vis && node.a > 0.25);
+    if (visible.length <= 360) {
+      for (let i = 0; i < visible.length; i++) {
+        const a = visible[i];
+        for (let j = i + 1; j < visible.length; j++) {
+          const b = visible[j];
+          if (a.parent !== b.parent) continue;
+          let dx = b.x - a.x;
+          let dy = b.y - a.y;
+          let distance = Math.hypot(dx, dy);
+          if (distance < 0.01) {
+            dx = Math.cos((i + 1) * 2.1);
+            dy = Math.sin((j + 1) * 1.7);
+            distance = 1;
+          }
+          const minimum = a.size + b.size + 8;
+          if (distance >= minimum) continue;
+          const push = Math.min(1.8, (minimum - distance) * 0.035);
+          const nx = dx / distance;
+          const ny = dy / distance;
+          a.vx -= nx * push * a.light;
+          a.vy -= ny * push * a.light;
+          b.vx += nx * push * b.light;
+          b.vy += ny * push * b.light;
+          active = true;
+        }
+      }
+    }
 
     // Map хранит родителей раньше детей, поэтому родитель уже обновлён к моменту ребёнка
     this.nodes.forEach((r, id) => {

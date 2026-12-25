@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from 'react';
 import { describeError, fetchGraph, retrySource } from '../api';
 import { buildDemo, buildDemoRetry, DEMO_DOMAIN } from '../demo';
 import { applyRetry, withSourceStatus } from '../graph/mergeGraph';
-import { fetchInvestigationGraph } from '../investigations';
+import { fetchInvestigationGraph, startInvestigation } from '../investigations';
 import type { InvestigationItem } from '../investigations';
 import type { RawGraph } from '../types';
 
@@ -85,6 +85,34 @@ export function useGraphData() {
   }, [replaceGraph]);
 
   /* ───── расследования ───── */
+  const start = useCallback(
+    async (input: string): Promise<{ ok: boolean; message?: string; duplicate?: boolean }> => {
+      const d = input.trim().toLowerCase().replace(/\.$/, '');
+      if (!d) return { ok: false, message: 'Укажи домен для расследования' };
+
+      abortRef.current?.abort();
+      const ctrl = new AbortController();
+      abortRef.current = ctrl;
+      setStatus({ kind: 'loading' });
+      const t0 = performance.now();
+
+      try {
+        const data = await startInvestigation(d, ctrl.signal);
+        replaceGraph(data, d, false);
+        setStatus({ kind: 'ok', ms: performance.now() - t0, nodes: data.nodes.length, at: now() });
+        return { ok: true };
+      } catch (e) {
+        const duplicate = typeof e === 'object' && e !== null && 'status' in e && e.status === 409;
+        const message = e instanceof Error ? e.message : 'Не удалось начать расследование';
+        setStatus({ kind: 'error', message });
+        return { ok: false, message, duplicate };
+      } finally {
+        if (abortRef.current === ctrl) abortRef.current = null;
+      }
+    },
+    [replaceGraph]
+  );
+
   const openInvestigation = useCallback(
     async (item: InvestigationItem): Promise<{ ok: boolean; message?: string }> => {
       try {
@@ -141,5 +169,5 @@ export function useGraphData() {
     }
   }, []);
 
-  return { raw, graphKey, domain, status, retrying, load, loadDemo, cancel, retry, openInvestigation };
+  return { raw, graphKey, domain, status, retrying, load, start, loadDemo, cancel, retry, openInvestigation };
 }
