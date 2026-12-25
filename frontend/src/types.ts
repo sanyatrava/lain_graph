@@ -22,15 +22,31 @@ export interface SourceStatus {
   ms?: number;
 }
 
+/** Метаданные ответа бэка, уже приведённые к удобному виду (см. api.ts) */
+export interface GraphMeta {
+  sources: Record<string, SourceStatus>;
+  counts?: { entities: number; relationships: number; ips: number };
+  investigationId?: number;
+  runId?: number;
+}
+
 export interface RawGraph {
   nodes: RawNode[];
   links: RawLink[];
-  meta?: { sources?: Record<string, SourceStatus> };
+  meta?: GraphMeta;
+}
+
+/** Ответ ручки повторной попытки: только то, что нужно добавить в граф */
+export interface GraphPatch {
+  nodes: RawNode[];
+  links: RawLink[];
+  /** Статус HTTP-проверки, если ручка её тоже выполняла */
+  probe?: SourceStatus;
 }
 
 /* ───────────── Модель графа ───────────── */
 
-export type LayoutMode = 'tree' | 'onion';
+export type LayoutMode = 'tree' | 'cloud';
 
 /** Узел модели: либо настоящий узел с бэка, либо виртуальная «группа» */
 export interface MNode {
@@ -78,10 +94,14 @@ export interface Point {
   y: number;
 }
 
-export interface Ring {
-  cx: number;
-  cy: number;
+/** Облако: узел с раскрытыми детьми и круг, в который вписан весь его «клубок» */
+export interface Cloud {
+  id: string;
+  x: number;
+  y: number;
   r: number;
+  /** Сколько узлов внутри: чем больше, тем ярче и крупнее облако */
+  n: number;
 }
 
 export interface Bounds {

@@ -1,6 +1,6 @@
-import type { MNode } from './Types';
-import { FONT } from './Theme';
-import { cleanLabel, shorten } from './Labels';
+import type { MNode } from '../types';
+import { FONT } from '../theme';
+import { cleanLabel, shorten } from './labels';
 
 export interface Metrics {
   /** «Пилюля» (корень и группы) или точка */
@@ -40,7 +40,8 @@ export function nodeMetrics(n: MNode, isRoot: boolean): Metrics {
   }
 
   const text = shorten(cleanLabel(n.label), 22);
-  const r = n.children.length > 0 ? 7.5 : 6;
+  // чем больше у узла детей, тем крупнее точка
+  const r = n.children.length > 0 ? 6.5 + Math.min(5.5, Math.log2(1 + n.children.length) * 1.4) : 6;
   const tw = textWidth(text, 11);
   return { pill: false, w: Math.max(tw, 2 * r) + 10, h: 2 * r + 20, cy: r, r, text, fs: 11, weight: 400 };
 }

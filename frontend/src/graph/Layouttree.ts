@@ -1,5 +1,5 @@
-import type { Model, Point } from './Types';
-import type { Metrics } from './Metrics';
+import type { Model, Point } from '../types';
+import type { Metrics } from './metrics';
 
 const H_GAP = 14; // зазор между обычными соседями
 const BRANCH_GAP = 46; // зазор рядом с «крупными» узлами
@@ -39,18 +39,16 @@ export function layoutTree(
   for (const root of model.roots) {
     const info = new Map<string, Info>();
     const box = (id: string): Metrics => metrics.get(id)!;
-    const isBranch = (id: string) => (kids.get(id)?.length ?? 0) > 0;
+    // «крупный» узел определяется по модели, а не по текущему раскрытию:
+    // иначе при раскрытии менялись бы зазоры и переносы рядов, и соседи прыгали бы
+    const isBranch = (id: string) => (model.nodes.get(id)?.children.length ?? 0) > 0;
     const gap = (a: string, b: string) => (isBranch(a) || isBranch(b) ? BRANCH_GAP : H_GAP);
 
     const measure = (id: string) => {
       const b = box(id);
-      let list = kids.get(id) ?? [];
+      // порядок детей никогда не меняется: раскрытие не перемешивает узлы
+      const list = kids.get(id) ?? [];
       list.forEach(measure);
-
-      const leaves = list.filter((k) => !isBranch(k));
-      const branches = list.filter(isBranch);
-      const split = leaves.length > 8 && branches.length > 0;
-      if (split) list = [...leaves, ...branches];
 
       const rows: Row[] = [];
       let cur: Row = { kids: [], w: 0, h: 0, branch: false };
@@ -59,8 +57,7 @@ export function layoutTree(
         const kb = isBranch(k);
         const prev = cur.kids[cur.kids.length - 1];
         const limit = cur.branch || kb ? ROW_MAX_BRANCH : ROW_MAX;
-        const forceBreak = split && kb && !cur.branch && cur.kids.length > 0;
-        if (cur.kids.length > 0 && (forceBreak || cur.w + gap(prev, k) + ki.sw > limit)) {
+        if (cur.kids.length > 0 && cur.w + gap(prev, k) + ki.sw > limit) {
           rows.push(cur);
           cur = { kids: [], w: 0, h: 0, branch: false };
         }

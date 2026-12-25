@@ -1,25 +1,32 @@
-import tomllib
-from dataclasses import dataclass
+from pydantic import computed_field
+from pydantic_settings import BaseSettings, SettingsConfigDict
 from pathlib import Path
 
-# BASE_DIR = Path(__file__).resolve().parent
-# CONFIG_PATH = BASE_DIR / "settings.toml"
 BASE_DIR = Path(__file__).resolve().parent
 
-@dataclass
-class BotDatabaseConf:
-    url: str
+class DatabaseSettings(BaseSettings):
+    # Значения по умолчанию 
+    user: str = "postgres"
+    password: str = "postgres"
+    host: str = "localhost"
+    port: int = 5432
+    db: str = "lain_graph"
 
-
-@dataclass
-class Config:
-    database: BotDatabaseConf
-
-
-def load_config() -> Config:
-    config_path = BASE_DIR / "settings.toml"
-    with open(config_path, "rb") as f:
-        data = tomllib.load(f)
-    return Config(
-        database=BotDatabaseConf(url=data["database"]["url"]),
+    # Настройка: искать переменные с префиксом POSTGRES_ (например, POSTGRES_USER -> user)
+    model_config = SettingsConfigDict(
+        env_prefix="POSTGRES_",
+        env_file=BASE_DIR / ".env",
+        extra="ignore",
     )
+
+    @computed_field
+    @property
+    def url(self) -> str:
+        return f"postgresql+asyncpg://{self.user}:{self.password}@{self.host}:{self.port}/{self.db}"
+
+
+class Config(BaseSettings):
+    database: DatabaseSettings = DatabaseSettings()
+
+
+config = Config()

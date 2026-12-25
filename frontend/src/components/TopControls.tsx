@@ -1,6 +1,6 @@
 import React from 'react';
-import { THEME } from './Theme';
-import type { LayoutMode } from './Types';
+import { THEME } from '../theme';
+import type { LayoutMode } from '../types';
 import type { IconName } from './Icon';
 import { Icon } from './Icon';
 
@@ -52,7 +52,7 @@ function ToolBtn({ icon, title, onClick }: { icon: IconName; title: string; onCl
 export function TopControls({ mode, onMode, onFit, onZoomIn, onZoomOut, onExpandAll, onCollapseAll }: Props) {
   const modes: { key: LayoutMode; icon: IconName; label: string; hint: string }[] = [
     { key: 'tree', icon: 'tree', label: 'Древо', hint: 'От домена вниз по группам' },
-    { key: 'onion', icon: 'onion', label: 'Лук', hint: 'Слои вокруг домена' },
+    { key: 'cloud', icon: 'cloud', label: 'Облака', hint: 'Каждая группа это отдельное облако вокруг своего узла' },
   ];
 
   return (

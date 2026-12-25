@@ -27,9 +27,7 @@ def _is_in_scope(name: str, domain: str) -> bool:
 
 def parse_crtsh_names(data: list[dict[str, Any]], target_domain: str) -> dict[str, set[str]]:
     """
-    Разбирает имена crt.sh.
-    Важно: active/stale здесь означает только действительность сертификата,
-    а не доступность DNS/HTTP.
+    Разбирает имена crt.sh
     """
     now = datetime.now(timezone.utc)
     valid_names: set[str] = set()
@@ -64,7 +62,7 @@ def parse_crtsh_names(data: list[dict[str, Any]], target_domain: str) -> dict[st
 
 
 async def fetch_crtsh(domain: str) -> tuple[list[dict[str, Any]], int, int, str]:
-    """Возвращает сырой JSON, HTTP status, время запроса и ошибку."""
+    """Возвращает сырой JSON, HTTP status, время запроса и ошибку"""
     url = "https://crt.sh/"
     params = {"q": f"%.{domain}", "output": "json"}
     headers = {"User-Agent": "LAIN/1.0", "Accept": "application/json"}
@@ -109,7 +107,7 @@ async def fetch_crtsh(domain: str) -> tuple[list[dict[str, Any]], int, int, str]
 
 
 async def discover_subdomains(domain: str) -> dict[str, Any]:
-    """Получает CT-имена и отдельно проверяет их DNS-состояние."""
+    """Получает CT-имена и отдельно проверяет их DNS-состояние"""
     data, status_code, request_ms, error = await fetch_crtsh(domain)
 
     if status_code != 200:

@@ -1,15 +1,16 @@
-import type { Bounds, LayoutMode, Model, Point, Ring } from './Types';
-import { layoutOnion } from './Layoutonion';
+import type { Bounds, Cloud, LayoutMode, Model, Point } from '../types';
+import { layoutCloud } from './Layoutcloud';
 import { layoutTree } from './Layouttree';
-import type { Metrics } from './Metrics';
-import { nodeMetrics } from './Metrics';
-import { visibleKids } from './Models';
+import type { Metrics } from './metrics';
+import { nodeMetrics } from './metrics';
+import { visibleKids } from './model';
 
 export interface LayoutResult {
   visible: Set<string>;
   kids: Map<string, string[]>;
   pos: Map<string, Point>;
-  rings: Ring[];
+  /** Облака (только в режиме «Облака»): нужны, чтобы нарисовать их свечение */
+  clouds: Cloud[];
   metrics: Map<string, Metrics>;
   bounds: Bounds;
   /** Порядок, в котором узлам выдаются подписи: сначала самые важные */
@@ -39,11 +40,11 @@ export function computeLayout(
   });
 
   let pos: Map<string, Point>;
-  let rings: Ring[] = [];
-  if (mode === 'onion') {
-    const res = layoutOnion(model, kids, metrics);
+  let clouds: Cloud[] = [];
+  if (mode === 'cloud') {
+    const res = layoutCloud(model, kids, metrics);
     pos = res.pos;
-    rings = res.rings;
+    clouds = res.clouds;
   } else {
     pos = layoutTree(model, kids, metrics);
   }
@@ -61,11 +62,11 @@ export function computeLayout(
     minY = Math.min(minY, p.y - hh);
     maxY = Math.max(maxY, p.y + hh);
   });
-  for (const r of rings) {
-    minX = Math.min(minX, r.cx - r.r);
-    maxX = Math.max(maxX, r.cx + r.r);
-    minY = Math.min(minY, r.cy - r.r);
-    maxY = Math.max(maxY, r.cy + r.r);
+  for (const c of clouds) {
+    minX = Math.min(minX, c.x - c.r);
+    maxX = Math.max(maxX, c.x + c.r);
+    minY = Math.min(minY, c.y - c.r);
+    maxY = Math.max(maxY, c.y + c.r);
   }
   if (!Number.isFinite(minX)) {
     minX = -100;
@@ -86,5 +87,5 @@ export function computeLayout(
       return (model.nodes.get(a)?.depth ?? 0) - (model.nodes.get(b)?.depth ?? 0);
     });
 
-  return { visible, kids, pos, rings, metrics, bounds: { minX, minY, maxX, maxY }, labelOrder };
+  return { visible, kids, pos, clouds, metrics, bounds: { minX, minY, maxX, maxY }, labelOrder };
 }

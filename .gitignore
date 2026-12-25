@@ -22,3 +22,5 @@ example.txt
 
 
 settings.toml
+.env
+docker-compose.override.yml

@@ -1,12 +1,12 @@
-import type { Edge, LayoutMode, Model } from './Types';
-import { getGroup } from './Groups';
-import { FONT, THEME } from './Theme';
-import { hexToRgb, rgba } from './Color';
-import type { Camera } from './Camera';
-import type { LayoutResult } from './Layout';
-import type { Metrics } from './Metrics';
-import { textWidth } from './Metrics';
-import type { RNode, Scene } from './Scene';
+import type { Edge, LayoutMode, Model } from '../types';
+import { getGroup } from '../groups';
+import { FONT, THEME } from '../theme';
+import { hexToRgb, rgba } from '../utils/color';
+import type { Camera } from './camera';
+import type { LayoutResult } from './layout';
+import type { Metrics } from './metrics';
+import { textWidth } from './metrics';
+import type { RNode, Scene } from './scene';
 
 export interface DrawParams {
   w: number;
@@ -132,16 +132,31 @@ export function drawScene(ctx: CanvasRenderingContext2D, p: DrawParams): DrawRes
   ctx.scale(cam.k, cam.k);
   ctx.lineCap = 'round';
 
-  /* слои «лука» */
-  if (mode === 'onion') {
-    ctx.lineWidth = 1 / cam.k;
-    ctx.strokeStyle = 'rgba(255,255,255,0.055)';
-    ctx.beginPath();
-    for (const ring of layout.rings) {
-      ctx.moveTo(ring.cx + ring.r, ring.cy);
-      ctx.arc(ring.cx, ring.cy, ring.r, 0, Math.PI * 2);
+  /* облака: у каждого узла с раскрытыми детьми своё свечение, размер которого зависит от числа потомков */
+  if (mode === 'cloud') {
+    for (const c of layout.clouds) {
+      const hub = rn(c.id);
+      if (!hub || hub.a < 0.05) continue;
+      const color = colorOf(c.id);
+      const isRootCloud = rootSet.has(c.id);
+      const strength = Math.min(1, Math.log10(c.n + 1) / 2.4) * (isRootCloud ? 0.45 : 1);
+      const g = ctx.createRadialGradient(hub.x, hub.y, 0, hub.x, hub.y, c.r);
+      g.addColorStop(0, rgba(color, 0.05 + 0.14 * strength));
+      g.addColorStop(0.65, rgba(color, 0.03 + 0.06 * strength));
+      g.addColorStop(1, rgba(color, 0));
+      ctx.globalAlpha = hub.a;
+      ctx.beginPath();
+      ctx.arc(hub.x, hub.y, c.r, 0, Math.PI * 2);
+      ctx.fillStyle = g;
+      ctx.fill();
+      // у облаков групп и веток есть тонкая граница, у общего облака основного домена нет
+      if (!isRootCloud) {
+        ctx.lineWidth = 1 / cam.k;
+        ctx.strokeStyle = rgba(color, 0.1 + 0.1 * strength);
+        ctx.stroke();
+      }
     }
-    ctx.stroke();
+    ctx.globalAlpha = 1;
   }
 
   /* рёбра иерархии, цветом группы потомка */
@@ -348,8 +363,10 @@ export function drawScene(ctx: CanvasRenderingContext2D, p: DrawParams): DrawRes
     if (mode === 'tree') {
       rect = { x: sx - tw / 2 - 2, y: sy + rad + 3, w: tw + 4, h: 14 };
     } else {
-      const center = layout.pos.get(model.nodes.get(id)?.cluster ?? '');
-      const cx = center ? center.x * cam.k + cam.x : sx;
+      // подпись уходит от центра своего облака
+      const parentId = model.nodes.get(id)?.parent;
+      const parent = parentId ? rn(parentId) : undefined;
+      const cx = parent ? parent.x * cam.k + cam.x : sx;
       rect =
         sx >= cx
           ? { x: sx + rad + 4, y: sy - 7, w: tw + 4, h: 14 }

@@ -5,9 +5,9 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
-from config import load_config
+from config import config
 
-config = load_config()
+
 
 
 engine = create_async_engine(config.database.url, echo=True, pool_size=10, max_overflow=20)

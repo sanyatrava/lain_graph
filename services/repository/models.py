@@ -1,16 +1,13 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import TIMESTAMP, ForeignKey, Integer, Text, func, UniqueConstraint
+from sqlalchemy import TIMESTAMP, ForeignKey, Integer, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import (
     AsyncAttrs,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
-from config import load_config
-
-config = load_config()
 
 class Base(AsyncAttrs, DeclarativeBase):
     pass
@@ -26,12 +23,17 @@ class Entity(Base):
     __tablename__ = "entity"
     
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+        
     
     type: Mapped[str] = mapped_column(
         doc="Тип ноды. ip, domain, asn, prefix"
     )
     
     value: Mapped[str] = mapped_column(unique=True, index=True, nullable=False, server_default="")
+    
+    
+    details: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=True)
+    
     
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP, nullable=False, server_default=func.now())
         
@@ -45,9 +47,9 @@ class Entity(Base):
         back_populates="entity_id_connect"
     )
     
-    entity_details_conn: Mapped["Entity_details"] = relationship(
-        back_populates="entity_id_connection", uselist=False
-    )
+    # entity_details_conn: Mapped["Entity_details"] = relationship(
+    #     back_populates="entity_id_connection", uselist=False
+    # )
     
     relationships_source: Mapped[list["Relationship"]] = relationship(
         foreign_keys="[Relationship.source_id]",
@@ -67,11 +69,15 @@ class Relationship(Base):
     """
     __tablename__ = "relationships"
     __table_args__ = (
-        UniqueConstraint("source_id", "target_id", "type", name="uq_rel_source_target_type"),
+        UniqueConstraint("source_id", "target_id", "investigation_id", "type", name="uq_rel_source_target_type"),
     )
     
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
 
+    investigation_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("investigations.id"), index=True
+    )
+    
     source_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("entity.id")
     )
@@ -86,7 +92,7 @@ class Relationship(Base):
         
     updated_at: Mapped[datetime] = mapped_column(TIMESTAMP, nullable=False, server_default=func.now())
     
-    meta_info: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=True)
+    meta_info: Mapped[dict[str, Any] | None]  = mapped_column(JSONB, nullable=True)
 
     source_id_connect: Mapped["Entity"] = relationship(
         foreign_keys=[source_id],
@@ -98,44 +104,44 @@ class Relationship(Base):
         back_populates="relationships_target"
     )
     
-    observations_connect: Mapped["Observation"] = relationship(
-        back_populates="relationship_conn"
-    )
+    # observations_connect: Mapped["Observation"] = relationship(
+    #     back_populates="relationship_conn"
+    # )
     
     
 
-class Observation(Base):
-    """
-    Источники, время получения и конкретные свидетельства
-    """
-    __tablename__ = "observations"
+# class Observation(Base):
+#     """
+#     Источники, время получения и конкретные свидетельства
+#     """
+#     __tablename__ = "observations"
     
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+#     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     
-    relationship_id: Mapped[int] = mapped_column(Integer, ForeignKey("relationships.id"))
+#     relationship_id: Mapped[int] = mapped_column(Integer, ForeignKey("relationships.id"))
     
-    discovery_run_id: Mapped[int] = mapped_column(Integer, ForeignKey("discovery_runs.id"))
+#     discovery_run_id: Mapped[int] = mapped_column(Integer, ForeignKey("discovery_runs.id"))
     
-    source: Mapped[str]
+#     source: Mapped[str]
     
-    observed_at: Mapped[datetime] = mapped_column(TIMESTAMP, nullable=False, server_default=func.now(), doc="Когда получено")
+#     observed_at: Mapped[datetime] = mapped_column(TIMESTAMP, nullable=False, server_default=func.now(), doc="Когда получено")
     
-    first_seen: Mapped[datetime] = mapped_column(TIMESTAMP, nullable=False, server_default=func.now())
+#     first_seen: Mapped[datetime] = mapped_column(TIMESTAMP, nullable=False, server_default=func.now())
     
-    last_seen: Mapped[datetime] = mapped_column(TIMESTAMP, nullable=False, server_default=func.now())
+#     last_seen: Mapped[datetime] = mapped_column(TIMESTAMP, nullable=False, server_default=func.now())
     
-    raw_data: Mapped[dict[str, Any]] = mapped_column(JSONB)
+#     raw_data: Mapped[dict[str, Any]] = mapped_column(JSONB)
 
 
     
-    relationship_conn: Mapped[list["Relationship"]] = relationship(
-        back_populates="observations_connect"
-    )
+#     relationship_conn: Mapped[list["Relationship"]] = relationship(
+#         back_populates="observations_connect"
+#     )
     
-    discovery_run_conn: Mapped[list["DiscoveryRun"]] = relationship(
-        back_populates="observations_connect"
-    )
+#     discovery_run_conn: Mapped[list["DiscoveryRun"]] = relationship(
+#         back_populates="observations_connect"
+#     )
     
     
     
@@ -236,15 +242,15 @@ class DiscoveryRun(Base):
         cascade="all, delete-orphan"
     )
     
-    observations_connect: Mapped["Observation"] = relationship(
-        back_populates="discovery_run_conn"
-    )
+    # observations_connect: Mapped["Observation"] = relationship(
+    #     back_populates="discovery_run_conn"
+    # )
     
 
 
 class SourceResult(Base):
     """
-    Статус каждого источника(crt.sh, ripestat) в конкретном запуске
+    Статус каждого источника(crt.sh, ripestat, ...) в конкретном запуске
     """
     __tablename__ = "source_results"
 
@@ -263,21 +269,21 @@ class SourceResult(Base):
     
     
 
-class Entity_details(Base):
-    """
-    Дополнительные данные специализированных типов сущностей
-    """
-    __tablename__ = "entity_details"
+# class Entity_details(Base):
+#     """
+#     Дополнительные данные специализированных типов сущностей
+#     """
+#     __tablename__ = "entity_details"
     
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+#     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     
-    entity_id: Mapped[int] = mapped_column(Integer, ForeignKey("entity.id"), unique=True)
+#     entity_id: Mapped[int] = mapped_column(Integer, ForeignKey("entity.id"), unique=True)
         
-    details: Mapped[dict[str, Any]] = mapped_column(JSONB)
+#     details: Mapped[dict[str, Any]] = mapped_column(JSONB)
     
-    entity_id_connection: Mapped["Entity"] = relationship(
-        back_populates="", uselist=False
-    )
+#     entity_id_connection: Mapped["Entity"] = relationship(
+#         back_populates="", uselist=False
+#     )
     
     
     

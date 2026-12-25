@@ -10,6 +10,7 @@ from typing import Any
 
 from rich.console import Console
 
+from services.graph import GraphBuilder
 from services.repository.uow import UnitOfWork
 
 from .crtsh import discover_subdomains
@@ -47,7 +48,7 @@ def _collect_ips(*payloads: dict[str, Any]) -> list[str]:
 
 
 async def _enrich_with_http_probe(
-    graph: Any,
+    graph: GraphBuilder,
     domain: str,
     subdomain_data: dict[str, Any],
 ) -> dict[str, Any]:
@@ -136,7 +137,9 @@ def _build_meta(
     graph: Any,
     ips: set[str] | list[str],
     t0: float,
-    probe_http: dict[str, Any]
+    probe_http: dict[str, Any],
+    investigation_id: int,
+    run_id: int,
 ) -> dict[str, Any]:
     dns_errors = dns_data.get("errors", {})
     
@@ -161,6 +164,7 @@ def _build_meta(
         ),
         "probe_http": probe_http,
         "ripestat": ripe_status,
+
     }
 
     return {
@@ -258,16 +262,7 @@ async def investigate_domain(domain: str) -> dict[str, Any]:
     )
 
     
-    meta = _build_meta(
-        dns_data=dns_data,
-        subdomain_data=subdomain_data,
-        errors=errors,
-        ripe_status=ripe_status,
-        graph=graph,
-        ips=ips,
-        t0=t0,
-        probe_http=probe_status
-    )
+
     try:
         async with UnitOfWork() as uow:
             
@@ -279,6 +274,9 @@ async def investigate_domain(domain: str) -> dict[str, Any]:
 
             investigation_id = await uow.investigation.create(root_entity_id=root_entity_id)
             console.print(investigation_id)
+            
+            
+            await uow.investigation.clear_investigation_graph(investigation_id)
             
             await uow.investigation.attach_entities(
                 investigation_id=investigation_id,
@@ -292,16 +290,34 @@ async def investigate_domain(domain: str) -> dict[str, Any]:
             )
             console.print(run_id)
             
+            
+            meta = _build_meta(
+                dns_data=dns_data,
+                subdomain_data=subdomain_data,
+                errors=errors,
+                ripe_status=ripe_status,
+                graph=graph,
+                ips=ips,
+                t0=t0,
+                probe_http=probe_status,
+                investigation_id=investigation_id,
+                run_id=run_id,
+            )
+            
             await uow.discovery.insert_source_results(
                 run_id=run_id,
                 sources_meta=meta["sources"],
             )
 
-            rel_ids = await uow.relationships.insert_links(graph.links, mapping)
+            await uow.relationships.insert_links(graph.links, mapping, investigation_id)
             
-            await uow.discovery.insert_observations(run_id=run_id, relationship_ids=rel_ids)
 
+            
             await uow.commit()
+            
+        meta["investigation_id"] = investigation_id
+        meta["run_id"] = run_id
+        
     except Exception:
         console.print_exception()
         raise
@@ -318,8 +334,9 @@ async def investigate_domain(domain: str) -> dict[str, Any]:
 
 # Совместимость со старым названием функции.
 async def dns_discover_graph(domain: str) -> dict[str, Any]:
-    result = await investigate_domain(domain)
-    return result
+    graph = await investigate_domain(domain)
+    console.print(graph)
+    return graph
 
 
 # Отдельный публичный сборщик DNS, если понадобится без графа.

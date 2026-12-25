@@ -1,4 +1,4 @@
-import type { Bounds } from './Types';
+import type { Bounds } from '../types';
 
 export interface Camera {
   x: number;

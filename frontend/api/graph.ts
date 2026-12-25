@@ -1,6 +1,6 @@
 import type { GraphResponse } from "../types/graph";
 
-const API_URL = "http://127.0.0.1:8000";
+const API_URL = "/api";
 
 export async function fetchDNSGraph(
   domain: string

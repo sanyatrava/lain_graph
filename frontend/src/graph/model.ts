@@ -1,5 +1,5 @@
-import type { Edge, MNode, Model, RawGraph, RawNode } from './Types';
-import { getGroup } from './Groups';
+import type { Edge, MNode, Model, RawGraph, RawNode } from '../types';
+import { getGroup } from '../groups';
 
 /** Если у узла этих групп есть собственные дети, он считается «связанным доменом» и получает свой ствол или лук */
 const RELATED_GROUPS = new Set(['domain', 'related']);
@@ -19,7 +19,8 @@ export const EMPTY_MODEL: Model = {
   byGroup: new Map(),
 };
 
-export function buildModel(raw: RawGraph): Model {
+/** `primaryId`: домен, который искали. Он становится основным корнем, даже если у него нет группы root */
+export function buildModel(raw: RawGraph, primaryId?: string): Model {
   /* 1. Узлы и связи без дублей */
   const rawById = new Map<string, RawNode>();
   for (const n of raw.nodes) {
@@ -55,7 +56,9 @@ export function buildModel(raw: RawGraph): Model {
   }
 
   /* 2. Корни: основной домен и связанные домены со своей структурой */
-  const primary = ids.find((id) => rawById.get(id)!.group === 'root') ?? ids[0];
+  const wanted = primaryId ? primaryId.trim().toLowerCase() : '';
+  const primary =
+    (wanted && rawById.has(wanted) ? wanted : undefined) ?? ids.find((id) => rawById.get(id)!.group === 'root') ?? ids[0];
   const roots: string[] = [primary];
   for (const id of ids) {
     if (id === primary) continue;

@@ -1,14 +1,17 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
-import type { CanvasApi, FocusRequest } from './Graphcanvas';
-import { GraphCanvas } from './Graphcanvas';
-import { Icon } from './Icon';
-import { LeftPanel } from './Leftpanel';
-import { RightPanel } from './Rightpanel';
-import { TopControls } from './Topcontrols';
-import { allExpandable, ancestors, buildModel, defaultExpanded, EMPTY_MODEL, visibleKids } from './Models';
-import { useGraphData } from './Usergraphdata';
-import { FONT, LEFT_W, RIGHT_W, THEME } from './Theme';
-import type { LayoutMode } from './Types';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { CanvasApi, FocusRequest } from './components/GraphCanvas';
+import { GraphCanvas } from './components/GraphCanvas';
+import { Icon } from './components/Icon';
+import { LeftPanel } from './components/LeftPanel';
+import type { LeftTab } from './components/LeftPanel';
+import { RightPanel } from './components/RightPanel';
+import { Toast } from './components/Toast';
+import { TopControls } from './components/TopControls';
+import { allExpandable, ancestors, buildModel, defaultExpanded, EMPTY_MODEL, visibleKids } from './graph/model';
+import { useGraphData } from './hooks/useGraphData';
+import type { InvestigationItem } from './investigations';
+import { FONT, LEFT_W, RIGHT_W, THEME } from './theme';
+import type { LayoutMode, Model } from './types';
 
 const drawerBtn: React.CSSProperties = {
   position: 'absolute',
@@ -26,30 +29,64 @@ const drawerBtn: React.CSSProperties = {
   zIndex: 6,
 };
 
+/** После дополнения графа сохраняем раскрытое, а новые небольшие группы раскрываем по умолчанию */
+function mergeExpanded(prev: Set<string>, oldModel: Model, next: Model): Set<string> {
+  const result = new Set<string>();
+  prev.forEach((id) => {
+    if (next.nodes.has(id)) result.add(id);
+  });
+  defaultExpanded(next).forEach((id) => {
+    if (!oldModel.nodes.has(id)) result.add(id);
+  });
+  return result;
+}
+
 export default function App() {
-  const { raw, status, load, loadDemo, cancel } = useGraphData();
+  const { raw, graphKey, domain: loadedDomain, status, retrying, load, loadDemo, cancel, retry, openInvestigation } = useGraphData();
   const [domain, setDomain] = useState('github.com');
+  const [tab, setTab] = useState<LeftTab>('search');
   const [mode, setMode] = useState<LayoutMode>('tree');
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [focus, setFocus] = useState<FocusRequest | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const apiRef = useRef<CanvasApi | null>(null);
+  const noticeTimer = useRef<number | null>(null);
 
-  const model = useMemo(() => (raw ? buildModel(raw) : EMPTY_MODEL), [raw]);
+  const model = useMemo(() => (raw ? buildModel(raw, loadedDomain) : EMPTY_MODEL), [raw, loadedDomain]);
   const sources = raw?.meta?.sources ?? null;
 
-  // при новых данных сбрасываем раскрытие и выделение (без лишнего кадра с устаревшим состоянием)
+  /* состояние раскрытия: при новой загрузке сбрасывается, при дополнении графа сохраняется */
   const [expanded, setExpanded] = useState<Set<string>>(() => defaultExpanded(model));
+  const [prevKey, setPrevKey] = useState(graphKey);
   const [prevModel, setPrevModel] = useState(model);
-  if (prevModel !== model) {
+  if (prevKey !== graphKey) {
+    setPrevKey(graphKey);
     setPrevModel(model);
     setExpanded(defaultExpanded(model));
     setSelectedId(null);
     setFocus(null);
+  } else if (prevModel !== model) {
+    setPrevModel(model);
+    setExpanded((prev) => mergeExpanded(prev, prevModel, model));
+    setSelectedId((s) => (s && model.nodes.has(s) ? s : null));
   }
 
   const visible = useMemo(() => visibleKids(model, expanded).visible, [model, expanded]);
+
+  const say = useCallback((message: string) => {
+    setNotice(message);
+    if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current);
+    noticeTimer.current = window.setTimeout(() => setNotice(null), 3200);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current);
+    },
+    []
+  );
 
   /* клик по узлу в графе: подсветить связи, повторный клик снимает подсветку */
   const handleNodeClick = useCallback((id: string) => {
@@ -81,6 +118,20 @@ export default function App() {
     [model]
   );
 
+  /* открытие расследования: сама загрузка графа пока заглушка в src/investigations.ts */
+  const handleOpenInvestigation = useCallback(
+    async (item: InvestigationItem) => {
+      const res = await openInvestigation(item);
+      if (res.ok) {
+        setDomain(item.domain);
+        setTab('search');
+      } else {
+        say(res.message ?? 'Не удалось открыть расследование.');
+      }
+    },
+    [openInvestigation, say]
+  );
+
   const empty = model.nodes.size === 0;
 
   const drawer = (open: boolean, width: number, side: 'left' | 'right'): React.CSSProperties => ({
@@ -99,12 +150,16 @@ export default function App() {
         *::-webkit-scrollbar { width: 8px; height: 8px }
         *::-webkit-scrollbar-thumb { background: #2a323d; border-radius: 4px }
         button:focus-visible, input:focus-visible { outline: 1px solid ${THEME.accent} }
+        @keyframes dmSpin { to { transform: rotate(360deg) } }
       `}</style>
 
       {/* левое выдвижное меню */}
       <aside style={drawer(leftOpen, LEFT_W, 'left')}>
         <div style={{ width: LEFT_W, height: '100%' }}>
           <LeftPanel
+            tab={tab}
+            onTab={setTab}
+            onHide={() => setLeftOpen(false)}
             domain={domain}
             onDomainChange={setDomain}
             onSubmit={() => void load(domain)}
@@ -112,11 +167,14 @@ export default function App() {
             onCancel={cancel}
             status={status}
             sources={sources}
+            retrying={retrying}
+            onRetry={(source) => void retry(source)}
             model={model}
             visible={visible}
             selectedId={selectedId}
             onPick={reveal}
-            onHide={() => setLeftOpen(false)}
+            currentInvestigationId={raw?.meta?.investigationId}
+            onOpenInvestigation={(item) => void handleOpenInvestigation(item)}
           />
         </div>
       </aside>
@@ -128,6 +186,7 @@ export default function App() {
           expanded={expanded}
           selectedId={selectedId}
           mode={mode}
+          graphKey={graphKey}
           focusRequest={focus}
           apiRef={apiRef}
           onNodeClick={handleNodeClick}
@@ -178,6 +237,8 @@ export default function App() {
             Без сервера можно открыть демо-данные.
           </div>
         )}
+
+        <Toast message={notice} />
       </main>
 
       {/* правое выдвижное меню */}

@@ -1,8 +1,8 @@
 import React from 'react';
-import { getGroup } from './Groups';
-import { cleanLabel, mxPriority } from './Labels';
-import { FONT, THEME } from './Theme';
-import type { Model } from './Types';
+import { getGroup } from '../groups';
+import { cleanLabel, mxPriority } from '../graph/labels';
+import { FONT, THEME } from '../theme';
+import type { Model } from '../types';
 import { Icon } from './Icon';
 
 interface Props {

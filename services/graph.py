@@ -5,6 +5,10 @@ from __future__ import annotations
 from typing import Any
 
 
+
+
+
+
 class GraphBuilder:
     def __init__(self) -> None:
         self.nodes: list[dict[str, Any]] = []
@@ -12,9 +16,6 @@ class GraphBuilder:
         self._node_index: dict[str, dict[str, Any]] = {}
         self._link_keys: set[tuple[str, str, str]] = set()
 
-    
-    
-    
     def add_node(
         self,
         node_id: str,
@@ -73,6 +74,54 @@ class GraphBuilder:
 
     def build(self) -> dict[str, Any]:
         return {"nodes": self.nodes, "links": self.links}
+    
+    
+    
+    
+def _add_subdomains_to_graph(graph: GraphBuilder, domain: str, subdomain_data: dict) -> None:
+    resolved = [r for r in subdomain_data.get("resolved", []) if r.get("domain") != domain]
+    unresolved = [r for r in subdomain_data.get("unresolved", []) if r.get("domain") != domain]
+
+    if resolved or unresolved:
+        root_id = f"ct_root:{domain}"
+        graph.add_node(root_id, "Доменная структура (crt.sh)", "subdomain", title="Поддомены из сертификатов")
+        graph.add_link(domain, root_id, "OSINT")
+
+        for record in resolved:
+            name = record["domain"]
+            ips_str = ", ".join(record.get("ips", []))
+            cert_status = record.get("certificate_status")
+
+            if cert_status == "expired":
+                graph.add_node(
+                    name,
+                    name,
+                    "expired",
+                    title=f"Сертификат истёк. IP: {ips_str}" if ips_str else "Сертификат истёк",
+                    details={"dns_status": "resolved", "ips": record.get("ips", []), "certificate_status": "expired"},
+                )
+                graph.add_link(root_id, name, "Expired")
+            else:
+                # По умолчанию ставим "subdomain", потом _enrich_with_http_probe раскидает на redirect и dev
+                graph.add_node(
+                    name,
+                    name,
+                    "subdomain",
+                    title=f"Активный поддомен. IP: {ips_str}" if ips_str else "Активный поддомен",
+                    details={"dns_status": "resolved", "ips": record.get("ips", []), "certificate_status": cert_status},
+                )
+                graph.add_link(root_id, name, "Sub")
+
+        for record in unresolved:
+            name = record["domain"]
+            graph.add_node(
+                name,
+                name,
+                "stale",
+                title="Потенциально заброшенный поддомен. Рекомендуется аудит DNS-зон.",
+                details={"dns_status": "unresolved", "certificate_status": record.get("certificate_status")},
+            )
+            graph.add_link(root_id, name, "Stale")
 
 
 def build_dns_graph(domain: str, dns_data: dict, mail_data: dict, subdomain_data: dict) -> GraphBuilder:
@@ -144,51 +193,8 @@ def build_dns_graph(domain: str, dns_data: dict, mail_data: dict, subdomain_data
                 )
                 graph.add_link(spf_id, node_id, kind)
 
-    # Поддомены из crt.sh: сертификат и DNS-статус не смешиваем.
-    resolved = [r for r in subdomain_data.get("resolved", []) if r.get("domain") != domain]
-    unresolved = [r for r in subdomain_data.get("unresolved", []) if r.get("domain") != domain]
-
-    if resolved or unresolved:
-        root_id = f"ct_root:{domain}"
-        graph.add_node(root_id, "Доменная структура (crt.sh)", "subdomain", title="Поддомены из сертификатов")
-        graph.add_link(domain, root_id, "OSINT")
-
-        for record in resolved:
-            name = record["domain"]
-            ips_str = ", ".join(record.get("ips", []))
-            cert_status = record.get("certificate_status")
-
-            if cert_status == "expired":
-                graph.add_node(
-                    name,
-                    name,
-                    "expired",
-                    title=f"Сертификат истёк. IP: {ips_str}" if ips_str else "Сертификат истёк",
-                    details={"dns_status": "resolved", "ips": record.get("ips", []), "certificate_status": "expired"},
-                )
-                graph.add_link(root_id, name, "Expired")
-            else:
-                # По умолчанию ставим "subdomain", потом _enrich_with_http_probe раскидает на redirect и dev
-                graph.add_node(
-                    name,
-                    name,
-                    "subdomain",
-                    title=f"Активный поддомен. IP: {ips_str}" if ips_str else "Активный поддомен",
-                    details={"dns_status": "resolved", "ips": record.get("ips", []), "certificate_status": cert_status},
-                )
-                graph.add_link(root_id, name, "Sub")
-
-        for record in unresolved:
-            name = record["domain"]
-            graph.add_node(
-                name,
-                name,
-                "stale",
-                title="Потенциально заброшенный поддомен. Рекомендуется аудит DNS-зон.",
-                details={"dns_status": "unresolved", "certificate_status": record.get("certificate_status")},
-            )
-            graph.add_link(root_id, name, "Stale")
-
+    # Поддомены из crt.sh
+    _add_subdomains_to_graph(graph, domain, subdomain_data)
 
 
     return graph

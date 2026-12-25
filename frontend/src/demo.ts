@@ -1,4 +1,7 @@
-import type { RawGraph, RawLink, RawNode } from './Types';
+import type { GraphPatch, RawGraph, RawLink, RawNode } from './types';
+
+export const DEMO_DOMAIN = 'github.com';
+export const DEMO_INVESTIGATION_ID = 1;
 
 /** Демо-данные в том же формате, что отдаёт бэк. Нужны, чтобы смотреть интерфейс без сервера. */
 export function buildDemo(): RawGraph {
@@ -55,23 +58,6 @@ export function buildDemo(): RawGraph {
     link(ROOT, `${s}_${ROOT}`, 'Verification');
   }
 
-  // Поддомены
-  add({ id: 'osint_root', label: 'Доменная структура (crt.sh)', group: 'subdomain', title: 'Поддомены из сертификатов' });
-  link(ROOT, 'osint_root', 'OSINT');
-  add({ id: 'folder_active', label: 'Активные поддомены (26)', group: 'subdomain' });
-  link('osint_root', 'folder_active', 'sub');
-  const subs = ['api', 'gist', 'raw', 'docs', 'status', 'support', 'education', 'lab', 'pages', 'cli', 'desktop', 'vscode', 'copilot', 'actions', 'packages', 'registry', 'maintainers', 'partner', 'skills', 'enterprise', 'resources', 'classroom', 'octoverse', 'stars', 'collector', 'render'];
-  for (const s of subs) {
-    add({ id: `${s}.${ROOT}`, label: `${s}.${ROOT}`, group: 'subdomain', title: `Активный поддомен. IP: 140.82.121.${3 + (s.length % 5)}` });
-    link('folder_active', `${s}.${ROOT}`, 'Sub');
-  }
-  add({ id: 'folder_stale', label: 'Заброшенные активы (5)', group: 'stale' });
-  link('osint_root', 'folder_stale', 'TXT');
-  for (const s of ['old', 'beta-1', 'legacy', 'test-api', 'staging-2']) {
-    add({ id: `${s}.${ROOT}`, label: `${s}.${ROOT}`, group: 'stale', title: 'Потенциально заброшенный поддомен. Рекомендуется аудит DNS-зон.' });
-    link('folder_stale', `${s}.${ROOT}`, 'Stale');
-  }
-
   // RIPEstat для первого IP
   const ip0 = '140.82.121.3';
   add({
@@ -114,6 +100,62 @@ export function buildDemo(): RawGraph {
   return {
     nodes,
     links,
-    meta: { sources: { dns: { ok: true }, 'crt.sh': { ok: true, ms: 1200 }, ripestat: { ok: true, ms: 900 } } },
+    meta: {
+      investigationId: DEMO_INVESTIGATION_ID,
+      runId: 1,
+      sources: {
+        dns: { ok: true, ms: 640 },
+        mail: { ok: true, ms: 640 },
+        'crt.sh': { ok: false, message: 'ReadTimeout', ms: 5200 },
+        probe_http: { ok: true, message: 'Нет валидных поддоменов для проверки', ms: 0 },
+        ripestat: { ok: true, ms: 900 },
+      },
+    },
   };
+}
+
+/** Что «вернёт» повторная попытка источника в демо-режиме (без сервера) */
+export async function buildDemoRetry(source: string): Promise<GraphPatch> {
+  await new Promise((resolve) => window.setTimeout(resolve, 1100));
+  if (source !== 'crt.sh') return { nodes: [], links: [] };
+
+  const ROOT = DEMO_DOMAIN;
+  const nodes: RawNode[] = [{ id: ROOT, label: ROOT, group: 'domain' }];
+  const links: RawLink[] = [];
+
+  const groups: { group: string; items: string[]; title: (s: string) => string; details?: (s: string, i: number) => Record<string, string> }[] = [
+    {
+      group: 'subdomain',
+      items: ['api', 'gist', 'raw', 'docs', 'status', 'support', 'education', 'lab', 'pages', 'cli', 'desktop', 'vscode', 'copilot', 'actions', 'packages'],
+      title: (s) => `Активный сервис (200) — ${s}. IP: 140.82.121.3`,
+      details: () => ({ http_status: 'public', http_code: '200' }),
+    },
+    {
+      group: 'redirect',
+      items: ['www', 'blog', 'help', 'old-docs', 'shop', 'jobs'],
+      title: (s) => `Редирект (301) → https://docs.github.com/${s}. IP: 140.82.121.4`,
+      details: (s) => ({ http_status: 'redirect', http_code: '301', redirect_to: `https://docs.github.com/${s}` }),
+    },
+    {
+      group: 'dev',
+      items: ['admin', 'staging', 'jenkins', 'grafana', 'vpn', 'internal-api', 'sandbox', 'qa'],
+      title: (s) => `Закрытый контур / для разработчиков [forbidden (403)]. IP: 10.0.0.${s.length}`,
+      details: () => ({ http_status: 'forbidden', http_code: '403' }),
+    },
+    {
+      group: 'stale',
+      items: ['old', 'beta-1', 'legacy', 'test-api', 'staging-2'],
+      title: () => 'Потенциально заброшенный поддомен. Рекомендуется аудит DNS-зон.',
+    },
+  ];
+
+  for (const g of groups) {
+    g.items.forEach((s, i) => {
+      const id = `${s}.${ROOT}`;
+      nodes.push({ id, label: id, group: g.group, title: g.title(s), details: g.details ? g.details(s, i) : undefined });
+      links.push({ source: ROOT, target: id, label: 'subdomain' });
+    });
+  }
+
+  return { nodes, links, probe: { ok: true, ms: 2300 } };
 }

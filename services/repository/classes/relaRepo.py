@@ -18,6 +18,7 @@ class RelationshipsRepo:
         self,
         links: list[dict[str, Any]],
         mapped_rows: dict[str, int],
+        investigation_id: int
     ) -> list[int]:
         """
         Принимает список связей [{'source': 'github.com', 'target': '140.82.121.3', 'label': 'A'}, ...]
@@ -45,6 +46,7 @@ class RelationshipsRepo:
 
             key = (source_id, target_id, rel_type)
             unique_rels[key] = {
+                "investigation_id": investigation_id,
                 "source_id": source_id,
                 "target_id": target_id,
                 "type": rel_type,
@@ -55,18 +57,19 @@ class RelationshipsRepo:
             return []
 
         # массовый UPSERT по составному ограничению uq_rel_source_target_type
-        stmt = (
-            pg_insert(Relationship)
-            .values(list(unique_rels.values()))
-            .on_conflict_do_update(
-                constraint="uq_rel_source_target_type",  # ссылаемся на имя UniqueConstraint из __table_args__
-                set_={"updated_at": func.now()},
-            )
-            .returning(Relationship.id)
-        )
+        stmt = pg_insert(Relationship).values(list(unique_rels.values()))
+        upsert_stmt = stmt.on_conflict_do_update(
+            constraint="uq_rel_source_target_type",
+            set_={
+                "meta_info": stmt.excluded.meta_info,
+                "updated_at": func.now(),
+            },
+        ).returning(Relationship.id)
 
-        result = await self.session.execute(stmt)
-        return list(result.scalars().all())
+
+        result = await self.session.execute(upsert_stmt)
+        return [int(row_id) for row_id in result.scalars().all()]
+
 
 
 

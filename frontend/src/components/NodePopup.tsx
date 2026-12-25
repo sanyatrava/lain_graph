@@ -1,8 +1,8 @@
 import React from 'react';
-import { getGroup } from './Groups';
-import { cleanLabel, shorten } from './Labels';
-import { THEME } from './Theme';
-import type { Model, MNode } from './Types';
+import { getGroup } from '../groups';
+import { cleanLabel, shorten } from '../graph/labels';
+import { THEME } from '../theme';
+import type { Model, MNode } from '../types';
 
 interface Props {
   node: MNode;

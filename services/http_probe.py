@@ -16,7 +16,7 @@ def _normalize_host(host: str) -> str:
 def _extract_title(html: str) -> str | None:
     if not html:
         return None
-    soup = BeautifulSoup("html.parser")
+    soup = BeautifulSoup(html, "html.parser")
     if soup.title and soup.title.string:
         return soup.title.string.strip()[:120]
     return None
