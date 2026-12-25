@@ -1,3 +1,4 @@
+import { unionIds } from './connections';
 import type { GraphMeta, GraphPatch, RawGraph, RawNode, SourceStatus } from '../types';
 
 function emptyMeta(): GraphMeta {
@@ -9,7 +10,9 @@ export function mergeGraph(base: RawGraph, patch: GraphPatch, protectedId: strin
   const byId = new Map<string, RawNode>();
   for (const n of base.nodes) byId.set(n.id, n);
 
-  for (const p of patch.nodes) {
+  const membership = base.meta?.cases && base.meta.investigationId !== undefined ? [base.meta.investigationId] : undefined;
+  for (const node of patch.nodes) {
+    const p = membership ? { ...node, caseIds: unionIds(node.caseIds, membership) } : node;
     const ex = byId.get(p.id);
     if (!ex) {
       byId.set(p.id, p);
@@ -19,6 +22,7 @@ export function mergeGraph(base: RawGraph, patch: GraphPatch, protectedId: strin
     const keepGroup = p.id === protectedId || ex.group === 'root';
     byId.set(p.id, {
       ...ex,
+      caseIds: unionIds(ex.caseIds, p.caseIds),
       group: keepGroup ? ex.group : p.group,
       title: p.title ?? ex.title,
       description: p.description ?? ex.description,
@@ -26,16 +30,15 @@ export function mergeGraph(base: RawGraph, patch: GraphPatch, protectedId: strin
     });
   }
 
-  const seen = new Set(base.links.map((l) => `${l.source}|${l.target}|${l.label}`));
-  const links = [...base.links];
+  const keyOf = (l: { source: string; target: string; label: string }) => JSON.stringify([l.source, l.target, l.label]);
+  const links = new Map(base.links.map((l) => [keyOf(l), l]));
   for (const l of patch.links) {
-    const key = `${l.source}|${l.target}|${l.label}`;
-    if (seen.has(key) || !byId.has(l.source) || !byId.has(l.target)) continue;
-    seen.add(key);
-    links.push(l);
+    if (!byId.has(l.source) || !byId.has(l.target)) continue;
+    const key = keyOf(l);
+    links.set(key, { ...l, caseIds: unionIds(links.get(key)?.caseIds, unionIds(l.caseIds, membership)) });
   }
 
-  return { nodes: [...byId.values()], links, meta: base.meta };
+  return { nodes: [...byId.values()], links: [...links.values()], meta: base.meta };
 }
 
 export function withSourceStatus(graph: RawGraph, source: string, status: SourceStatus): RawGraph {

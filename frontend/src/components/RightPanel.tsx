@@ -1,6 +1,7 @@
 import React from 'react';
 import { getGroup } from '../groups';
 import { cleanLabel, mxPriority } from '../graph/labels';
+import { evidenceType } from '../graph/connections';
 import { FONT, THEME } from '../theme';
 import type { Model } from '../types';
 import { Icon } from './Icon';
@@ -11,6 +12,7 @@ interface Props {
   selectedId: string | null;
   onPick: (id: string) => void;
   onHide: () => void;
+  onRevealConnections: (id: string) => void;
 }
 
 const sectionTitle: React.CSSProperties = {
@@ -21,7 +23,7 @@ const sectionTitle: React.CSSProperties = {
   color: THEME.muted,
 };
 
-export function RightPanel({ model, visible, selectedId, onPick, onHide }: Props) {
+export function RightPanel({ model, visible, selectedId, onPick, onHide, onRevealConnections }: Props) {
   const node = selectedId ? model.nodes.get(selectedId) : undefined;
   const group = node ? getGroup(node.group) : null;
 
@@ -36,6 +38,10 @@ export function RightPanel({ model, visible, selectedId, onPick, onHide }: Props
   }
   const description = node?.raw?.description ?? node?.raw?.title;
   const edges = node ? model.adj.get(node.id) ?? [] : [];
+  const selectedCase = model.cases.find((c) => c.domain === node?.id);
+  const related = selectedCase ? model.connections.filter((c) => c.a === selectedCase.id || c.b === selectedCase.id) : [];
+  const caseMembers = node?.raw?.caseIds ?? [];
+  const caseButton: React.CSSProperties = { display: 'block', width: '100%', textAlign: 'left', overflowWrap: 'anywhere', fontFamily: FONT, fontSize: 12, padding: '7px 9px', border: `1px solid ${THEME.border}`, background: THEME.raised, color: THEME.text, cursor: 'pointer' };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', color: THEME.text, fontFamily: FONT, fontSize: 13 }}>
@@ -53,10 +59,10 @@ export function RightPanel({ model, visible, selectedId, onPick, onHide }: Props
       <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '14px 16px 28px' }}>
         {!node || !group ? (
           <div style={{ color: THEME.dim, lineHeight: 1.7 }}>
-            Нажмите на узел в графе или выберите его в списке слева. Здесь появятся его свойства и связи.
+            Нажми на узел в графе или выбери его в списке слева - здесь будут свойства и связи
             <br />
             <br />
-            Повторное нажатие на узел скроет подсветку связей и подсказку.
+            Повторное нажатие на узел скроет подсветку связей и подсказку
           </div>
         ) : (
           <>
@@ -66,6 +72,43 @@ export function RightPanel({ model, visible, selectedId, onPick, onHide }: Props
             </div>
 
             <div style={{ marginTop: 12, color: '#aab6c4', lineHeight: 1.6 }}>{group.desc}</div>
+
+            {node.shared && (
+              <>
+                <div style={{ ...sectionTitle, color: THEME.thread }}>Общая сущность / {evidenceType(node.group)}</div>
+                <div style={{ display: 'grid', gap: 5 }}>
+                  {model.cases.filter((c) => node.shared!.includes(c.id)).map((c) => (
+                    <button key={c.id} onClick={() => onPick(c.domain)} style={caseButton}><span style={{ color: THEME.thread }}>●</span> {c.domain}</button>
+                  ))}
+                </div>
+                <button style={{ ...caseButton, marginTop: 8, color: THEME.thread }} onClick={() => onRevealConnections(node.id)}>[+] Раскрыть связанные ветки</button>
+                <div style={{ color: THEME.muted, fontSize: 11, marginTop: 8 }}>Совпадение в сохранённых делах не доказывает общего владельца</div>
+              </>
+            )}
+            {related.length > 0 && (
+              <>
+                <div style={{ ...sectionTitle, color: THEME.thread }}>Связанные дела / {related.length}</div>
+                {related.map((connection) => {
+                  const other = model.cases.find((c) => c.id === (connection.a === selectedCase!.id ? connection.b : connection.a));
+                  if (!other) return null;
+                  return (
+                    <details key={other.id} style={{ margin: '6px 0', padding: 8, border: `1px solid ${THEME.border}` }}>
+                      <summary style={{ cursor: 'pointer', color: THEME.thread, overflowWrap: 'anywhere' }}>{other.domain} [{connection.evidence.length}]</summary>
+                      <div style={{ display: 'grid', gap: 4, marginTop: 8 }}>
+                        <button style={caseButton} onClick={() => onPick(other.domain)}>[&gt;] К домену</button>
+                        {connection.evidence.map((id) => {
+                          const n = model.nodes.get(id);
+                          return n && <button key={id} style={caseButton} onClick={() => onPick(id)}><span style={{ color: getGroup(n.group).color }}>{n.group.toUpperCase()}</span> {cleanLabel(n.label)}</button>;
+                        })}
+                      </div>
+                    </details>
+                  );
+                })}
+              </>
+            )}
+            {!node.shared && !selectedCase && caseMembers.length > 0 && (
+              <div style={{ marginTop: 12, fontSize: 11, color: THEME.muted }}>Дело / {model.cases.filter((c) => caseMembers.includes(c.id)).map((c) => c.domain).join(', ')}</div>
+            )}
 
             {description && (
               <>
@@ -96,7 +139,7 @@ export function RightPanel({ model, visible, selectedId, onPick, onHide }: Props
 
             <div style={sectionTitle}>Связи · {edges.length}</div>
             <div style={{ display: 'grid', gap: 6 }}>
-              {edges.length === 0 && <div style={{ color: THEME.dim }}>У узла нет связей.</div>}
+              {edges.length === 0 && <div style={{ color: THEME.dim }}>У узла нет связей</div>}
               {edges.slice(0, 120).map((e, i) => {
                 const outgoing = e.from === node.id;
                 const otherId = outgoing ? e.to : e.from;
@@ -117,7 +160,7 @@ export function RightPanel({ model, visible, selectedId, onPick, onHide }: Props
                       borderRadius: 8,
                       border: `1px solid ${THEME.border}`,
                       background: THEME.raised,
-                      color: hidden ? THEME.muted : THEME.text,
+                      color: other.shared ? THEME.thread : hidden ? THEME.muted : THEME.text,
                       cursor: 'pointer',
                       textAlign: 'left',
                       fontFamily: FONT,

@@ -221,15 +221,28 @@ export function drawScene(ctx: CanvasRenderingContext2D, p: DrawParams): DrawRes
 
   /* прочие связи: тонко и едва заметно */
   ctx.lineWidth = Math.max(0.6, 0.8 / cam.k);
-  ctx.strokeStyle = 'rgba(160,175,195,0.13)';
+  ctx.strokeStyle = 'rgba(160,175,195,0.16)';
   ctx.beginPath();
   for (const e of model.cross) {
     const a = rn(e.from);
     const b = rn(e.to);
     if (!a || !b || a.a < 0.5 || b.a < 0.5) continue;
+    if (model.shared.has(e.from) || model.shared.has(e.to)) continue;
     tracePath(ctx, a.x, a.y, b.x, b.y, false);
   }
   ctx.stroke();
+
+  ctx.strokeStyle = rgba(THEME.thread, 0.32);
+  ctx.setLineDash([3 / cam.k, 4 / cam.k]);
+  ctx.beginPath();
+  for (const e of model.cross) {
+    if (!model.shared.has(e.from) && !model.shared.has(e.to)) continue;
+    const a = rn(e.from);
+    const b = rn(e.to);
+    if (a && b && a.a > 0.5 && b.a > 0.5) tracePath(ctx, a.x, a.y, b.x, b.y, false);
+  }
+  ctx.stroke();
+  ctx.setLineDash([]);
 
   /* мосты к связанным доменам */
   ctx.setLineDash([6 / cam.k, 5 / cam.k]);
@@ -244,19 +257,24 @@ export function drawScene(ctx: CanvasRenderingContext2D, p: DrawParams): DrawRes
     tracePath(ctx, a.x, a.y, b.x, b.y, false);
   }
   ctx.stroke();
-  ctx.setLineDash([10 / cam.k, 6 / cam.k]);
-  ctx.lineWidth = Math.max(1.6, 2.2 / cam.k);
-  ctx.strokeStyle = THEME.accent;
-  ctx.beginPath();
-  for (const e of model.bridges) {
-    if (!e.label.startsWith('cross-investigation')) continue;
+  ctx.setLineDash([]);
+
+  /* Красная нить от дела к общей сущности, без дублирующих прямых линий между корнями */
+  const activeThread = selectedId && (model.shared.has(selectedId) || model.threads.some((e) => e.from === selectedId));
+  for (const e of model.threads) {
     const a = rn(e.from);
     const b = rn(e.to);
-    if (!a || !b || a.a < 0.5 || b.a < 0.5) continue;
-    tracePath(ctx, a.x, a.y, b.x, b.y, false);
+    if (!a || !b || a.a < 0.3 || b.a < 0.3) continue;
+    const active = selectedId === e.from || selectedId === e.to;
+    const alpha = active ? 0.95 : activeThread ? 0.18 : 0.62;
+    const dx = (b.x - a.x) * 0.5;
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.bezierCurveTo(a.x + dx, a.y, b.x - dx, b.y, b.x, b.y);
+    ctx.strokeStyle = rgba(THEME.thread, alpha * Math.min(a.a, b.a));
+    ctx.lineWidth = (active ? 2.4 : 1.45) / cam.k;
+    ctx.stroke();
   }
-  ctx.stroke();
-  ctx.setLineDash([]);
 
   /* подсветка связей выбранного узла (остальное не затемняется) */
   const hi: { e: Edge; a: RNode; b: RNode }[] = [];
@@ -268,6 +286,12 @@ export function drawScene(ctx: CanvasRenderingContext2D, p: DrawParams): DrawRes
       if (!a || !b || a.a < 0.4 || b.a < 0.4) continue;
       hi.push({ e, a, b });
       neighborIds.add(e.from === selectedId ? e.to : e.from);
+    }
+  }
+  if (selectedId) {
+    for (const e of model.threads) {
+      if (e.from === selectedId) neighborIds.add(e.to);
+      if (e.to === selectedId) neighborIds.add(e.from);
     }
   }
   if (hi.length > 0) {
@@ -319,7 +343,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, p: DrawParams): DrawRes
     }
     ctx.stroke();
   };
-  neighborIds.forEach((id) => ring(id, rgba(THEME.accent, 0.95), 3.5, 1.6));
+  neighborIds.forEach((id) => ring(id, rgba(model.shared.has(id) || model.shared.has(selectedId ?? '') ? THEME.thread : THEME.accent, 0.95), 3.5, 1.6));
   if (hoverId && hoverId !== selectedId) ring(hoverId, 'rgba(255,255,255,0.7)', 3, 1.4);
   if (selectedId) ring(selectedId, '#ffffff', 4.5, 2);
 
@@ -357,22 +381,22 @@ export function drawScene(ctx: CanvasRenderingContext2D, p: DrawParams): DrawRes
     const m = metrics.get(r.id);
     const n = model.nodes.get(r.id);
     if (!m || !n || !m.pill) return;
-    const color = colorOf(r.id);
+    const color = n.shared ? THEME.thread : colorOf(r.id);
     const isRoot = rootSet.has(r.id);
     const left = r.x - m.w / 2;
     const top = r.y - m.h / 2;
     ctx.globalAlpha = r.a;
 
-    if (isRoot) {
+    if (isRoot || n.shared) {
       ctx.shadowColor = rgba(color, 0.65);
       ctx.shadowBlur = 18;
     }
-    roundRect(ctx, left, top, m.w, m.h, m.h / 2);
-    ctx.fillStyle = 'rgba(21,26,33,0.97)';
+    roundRect(ctx, left, top, m.w, m.h, n.shared ? 5 : m.h / 2);
+    ctx.fillStyle = n.shared ? '#23151b' : 'rgba(21,26,33,0.97)';
     ctx.fill();
     ctx.shadowBlur = 0;
     ctx.lineWidth = (r.id === selectedId ? 2 : 1.2) / cam.k;
-    ctx.strokeStyle = r.id === selectedId ? '#ffffff' : rgba(color, expanded.has(r.id) ? 0.95 : 0.55);
+    ctx.strokeStyle = r.id === selectedId ? '#ffffff' : rgba(color, n.shared || expanded.has(r.id) ? 0.95 : 0.65);
     ctx.stroke();
 
     ctx.beginPath();
@@ -447,6 +471,30 @@ export function drawScene(ctx: CanvasRenderingContext2D, p: DrawParams): DrawRes
   if (hoverId) labelFor(hoverId, true);
   neighborIds.forEach((id) => labelFor(id, true));
 
+  // При отдалении сохраняем читаемые названия дел и общих сущностей
+  if (cam.k < 0.65) {
+    const important = [...model.roots, ...model.shared.keys()];
+    ctx.font = `600 11px ${FONT}`;
+    for (const id of new Set(important)) {
+      const r = rn(id);
+      const m = metrics.get(id);
+      if (!r || !m || r.a < 0.5) continue;
+      const sx = r.x * cam.k + cam.x;
+      const sy = r.y * cam.k + cam.y;
+      if (sx < -120 || sx > w + 120 || sy < -20 || sy > h + 20) continue;
+      const tw = textWidth(m.text, 11, 600);
+      const rect = { x: sx - tw / 2 - 3, y: sy + m.h * cam.k / 2 + 3, w: tw + 6, h: 14 };
+      if (overlaps(rect, placed) && id !== selectedId) continue;
+      placed.push(rect);
+      ctx.fillStyle = 'rgba(14,17,21,0.95)';
+      ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+      ctx.fillStyle = model.shared.has(id) ? THEME.thread : THEME.text;
+      ctx.textAlign = 'left';
+      ctx.fillText(m.text, rect.x + 3, rect.y + 1);
+    }
+    ctx.font = `11px ${FONT}`;
+  }
+
   if (cam.k >= 0.3) {
     let budget = 320;
     for (const id of layout.labelOrder) {
@@ -467,7 +515,10 @@ export function drawScene(ctx: CanvasRenderingContext2D, p: DrawParams): DrawRes
     const mx = ((a.x + b.x) / 2) * cam.k + cam.x;
     const my = ((a.y + b.y) / 2) * cam.k + cam.y;
     const tw = textWidth(e.label, 10, 600);
-    roundRect(ctx, mx - tw / 2 - 5, my - 8, tw + 10, 16, 5);
+    const rect = { x: mx - tw / 2 - 5, y: my - 8, w: tw + 10, h: 16 };
+    if (overlaps(rect, placed)) continue;
+    placed.push(rect);
+    roundRect(ctx, rect.x, rect.y, rect.w, rect.h, 5);
     ctx.fillStyle = 'rgba(21,26,33,0.92)';
     ctx.fill();
     ctx.strokeStyle = rgba(THEME.accent, 0.6);

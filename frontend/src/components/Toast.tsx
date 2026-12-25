@@ -18,7 +18,7 @@ export function Toast({ message }: { message: string | null }) {
     color: THEME.text,
     fontSize: 13,
     lineHeight: 1.5,
-    zIndex: 8,
+    zIndex: 12,
     textAlign: 'center',
   };
   return <div style={box}>{message}</div>;

@@ -8,12 +8,14 @@ export interface RawNode {
   description?: string;
   /** Любые пары «название → значение», показываются в панели справа */
   details?: Record<string, string>;
+  caseIds?: number[];
 }
 
 export interface RawLink {
   source: string;
   target: string;
   label: string;
+  caseIds?: number[];
 }
 
 export interface SourceStatus {
@@ -23,11 +25,27 @@ export interface SourceStatus {
 }
 
 /** Метаданные ответа бэка, уже приведённые к удобному виду (см. api.ts) */
+export interface SavedCase {
+  id: number;
+  domain: string;
+  status: string;
+  createdAt: string;
+  updatedAt?: string;
+  entities?: number;
+}
+
+export interface CaseConnection {
+  a: number;
+  b: number;
+  evidence: string[];
+}
+
 export interface GraphMeta {
   sources: Record<string, SourceStatus>;
   counts?: { entities: number; relationships: number; ips: number };
   investigationId?: number;
   runId?: number;
+  cases?: SavedCase[];
 }
 
 export interface RawGraph {
@@ -64,12 +82,14 @@ export interface MNode {
   cluster: string;
   /** Для группы: сколько в ней узлов */
   count: number;
+  shared?: number[];
 }
 
 export interface Edge {
   from: string;
   to: string;
   label: string;
+  caseIds?: number[];
 }
 
 export interface Model {
@@ -77,6 +97,10 @@ export interface Model {
   /** Первый корень основной, остальные это связанные домены со своей структурой */
   roots: string[];
   primary: string;
+  cases: SavedCase[];
+  connections: CaseConnection[];
+  shared: Map<string, number[]>;
+  threads: Edge[];
   /** Рёбра иерархии (в том числе через узлы-группы) */
   structure: Edge[];
   /** Настоящие связи, не вошедшие в иерархию */

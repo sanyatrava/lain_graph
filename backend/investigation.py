@@ -89,12 +89,16 @@ async def get_investigation_network(active_id: int | None = None) -> dict[str, A
                     snapshots.append((item, graph))
 
         nodes_by_id: dict[str, dict[str, Any]] = {}
-        links_by_key: dict[str, dict[str, Any]] = {}
-        roots: list[tuple[str, set[str]]] = []
+        links_by_key: dict[tuple[str, str, str], dict[str, Any]] = {}
+        cases: list[dict[str, Any]] = []
+        snapshot_by_id = {int(item["id"]): graph for item, graph in snapshots}
 
-        for item, graph in snapshots:
+        for item in investigations:
+            case_id = int(item["id"])
             root = str(item.get("root_entity_value", "")).strip().lower().rstrip(".")
+            graph = snapshot_by_id.get(case_id, {})
             entity_ids: set[str] = set()
+
             for node in graph.get("nodes", []):
                 if not isinstance(node, dict) or not node.get("id"):
                     continue
@@ -102,36 +106,40 @@ async def get_investigation_network(active_id: int | None = None) -> dict[str, A
                 entity_ids.add(node_id)
                 current = nodes_by_id.get(node_id)
                 if current is None:
-                    nodes_by_id[node_id] = dict(node)
+                    current = {**node, "case_ids": []}
+                    nodes_by_id[node_id] = current
                 else:
                     current["details"] = {**(current.get("details") or {}), **(node.get("details") or {})}
-                    for field in ("label", "group", "title", "description"):
-                        if node.get(field):
-                            current[field] = node[field]
+                if case_id not in current["case_ids"]:
+                    current["case_ids"].append(case_id)
 
             for link in graph.get("links", []):
                 if not isinstance(link, dict) or not link.get("source") or not link.get("target"):
                     continue
                 source = str(link["source"])
                 target = str(link["target"])
-                label = str(link.get("label", ""))
-                key = f"{source}|{target}|{label}"
-                links_by_key[key] = {"source": source, "target": target, "label": label}
-
-            if root:
-                roots.append((root, entity_ids))
-
-        for index, (left_root, left_entities) in enumerate(roots):
-            for right_root, right_entities in roots[index + 1 :]:
-                shared = (left_entities & right_entities) - {left_root, right_root}
-                if not shared or left_root not in nodes_by_id or right_root not in nodes_by_id:
+                if source not in entity_ids or target not in entity_ids:
                     continue
-                key = f"{left_root}|{right_root}|cross-investigation"
-                links_by_key[key] = {
-                    "source": left_root,
-                    "target": right_root,
-                    "label": f"cross-investigation:{len(shared)}",
-                }
+                label = str(link.get("label", ""))
+                key = (source, target, label)
+                current = links_by_key.setdefault(key, {
+                    "source": source, "target": target, "label": label, "case_ids": [],
+                })
+                if case_id not in current["case_ids"]:
+                    current["case_ids"].append(case_id)
+
+            cases.append({
+                "id": case_id,
+                "domain": root,
+                "status": item.get("status", ""),
+                "created_at": item.get("created_at"),
+                "updated_at": item.get("updated_at"),
+                "entities_count": len(entity_ids),
+            })
+
+        for case in cases:
+            if case["domain"] in nodes_by_id:
+                nodes_by_id[case["domain"]]["group"] = "root"
 
         selected = active_id if active_id and any(int(item["id"]) == active_id for item, _ in snapshots) else None
         nodes = list(nodes_by_id.values())
@@ -142,6 +150,7 @@ async def get_investigation_network(active_id: int | None = None) -> dict[str, A
             "meta": {
                 "investigation_id": selected,
                 "network": True,
+                "cases": cases,
                 "counts": {
                     "entities": len(nodes),
                     "relationships": len(links),

@@ -33,6 +33,12 @@ export function nodeMetrics(n: MNode, isRoot: boolean): Metrics {
     return { pill: true, w: tw + 52, h: 36, cy: 18, r: 18, text, fs: 14, weight: 700 };
   }
 
+  if (n.shared) {
+    const text = `${shorten(cleanLabel(n.label), 30)} [${n.shared.length}]`;
+    const tw = textWidth(text, 13, 600);
+    return { pill: true, w: tw + 48, h: 30, cy: 15, r: 15, text, fs: 13, weight: 600 };
+  }
+
   if (n.kind === 'group') {
     const text = `${n.label} · ${n.count}`;
     const tw = textWidth(text, 12, 600);

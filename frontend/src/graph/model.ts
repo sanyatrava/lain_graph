@@ -1,5 +1,6 @@
-import type { Edge, MNode, Model, RawGraph, RawLink, RawNode } from '../types';
+import type { Edge, MNode, Model, RawGraph, RawNode } from '../types';
 import { getGroup } from '../groups';
+import { addOwnershipNodes, correlate, localizeContext, orderCases, scopeNetwork } from './connections';
 
 /** Если у узла этих групп есть собственные дети, он считается «связанным доменом» и получает свой ствол или лук */
 const RELATED_GROUPS = new Set(['domain', 'related']);
@@ -11,6 +12,10 @@ export const EMPTY_MODEL: Model = {
   nodes: new Map(),
   roots: [],
   primary: '',
+  cases: [],
+  connections: [],
+  shared: new Map(),
+  threads: [],
   structure: [],
   cross: [],
   bridges: [],
@@ -19,73 +24,13 @@ export const EMPTY_MODEL: Model = {
   byGroup: new Map(),
 };
 
-function normalizedOwner(value: string): string {
-  return value.trim().replace(/\s+/g, ' ');
-}
-
-function ownerValues(value: string): string[] {
-  return value
-    .split(/\s*,\s*/)
-    .map((part) => normalizedOwner(part.replace(/^AS\d+\s+/i, '')))
-    .filter((part) => part && !/^AS\d+$/i.test(part));
-}
-
-function addOwnershipNodes(raw: RawGraph): { nodes: RawNode[]; links: RawLink[] } {
-  const nodes = [...raw.nodes];
-  const links = [...raw.links];
-  const ids = new Set(nodes.map((node) => node.id));
-  const linksSeen = new Set(links.map((link) => `${link.source}|${link.target}|${link.label}`));
-  const owners = new Map<string, RawNode>();
-
-  const addNode = (id: string, label: string, group: string, details: Record<string, string>) => {
-    if (!owners.has(id) && !ids.has(id)) {
-      const node = { id, label, group, title: label, details };
-      owners.set(id, node);
-      nodes.push(node);
-      ids.add(id);
-    }
-  };
-
-  for (const node of raw.nodes) {
-    if (!node.details || !['asn', 'prefix'].includes(node.group)) continue;
-
-    const organization = Object.entries(node.details).find(([key]) => /организац|organization|owner|org[-_ ]?id/i.test(key))?.[1];
-    if (organization) {
-      for (const value of ownerValues(organization)) {
-        if (value && !/^(n\/a|unknown|не определён)$/i.test(value)) {
-          const ownerId = `org:${value.toLowerCase()}`;
-          addNode(ownerId, value, 'org', { Организация: value, Связь: 'Общий владелец инфраструктуры' });
-          const linkKey = `${node.id}|${ownerId}|Owner`;
-          if (!linksSeen.has(linkKey)) {
-            links.push({ source: node.id, target: ownerId, label: 'Owner' });
-            linksSeen.add(linkKey);
-          }
-        }
-      }
-    }
-
-    const emails = Object.entries(node.details)
-      .filter(([key]) => /email|e-mail|почт|контакт/i.test(key))
-      .flatMap(([, value]) => value.match(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/g) ?? []);
-    for (const email of emails) {
-      const value = email.toLowerCase();
-      const emailId = `email:${value}`;
-      addNode(emailId, email, 'email', { Email: email, Связь: 'Контакт регистратора' });
-      const linkKey = `${node.id}|${emailId}|Admin`;
-      if (!linksSeen.has(linkKey)) {
-        links.push({ source: node.id, target: emailId, label: 'Admin' });
-        linksSeen.add(linkKey);
-      }
-    }
-  }
-
-  return { nodes, links };
-}
-
 /** `primaryId`: домен, который искали. Он становится основным корнем, даже если у него нет группы root */
 export function buildModel(raw: RawGraph, primaryId?: string): Model {
   /* 1. Узлы и связи без дублей */
-  const ownership = addOwnershipNodes(raw);
+  const ownership = localizeContext(scopeNetwork(addOwnershipNodes(raw), raw.meta?.investigationId));
+  const { shared, connections } = correlate(ownership);
+  const cases = orderCases(ownership.meta?.cases ?? [], connections, raw.meta?.investigationId);
+  const caseRoot = new Map(cases.map((c) => [c.id, c.domain]));
   const rawById = new Map<string, RawNode>();
   for (const n of ownership.nodes) {
     if (!rawById.has(n.id)) rawById.set(n.id, n);
@@ -94,11 +39,11 @@ export function buildModel(raw: RawGraph, primaryId?: string): Model {
   const seen = new Set<string>();
   const links: Edge[] = [];
   for (const l of ownership.links) {
-    if (l.source === l.target || !rawById.has(l.source) || !rawById.has(l.target)) continue;
+    if (l.label.startsWith('cross-investigation') || l.source === l.target || !rawById.has(l.source) || !rawById.has(l.target)) continue;
     const key = `${l.source}|${l.target}|${l.label}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    links.push({ from: l.source, to: l.target, label: l.label });
+    links.push({ from: l.source, to: l.target, label: l.label, caseIds: l.caseIds });
   }
 
   const ids = [...rawById.keys()];
@@ -124,12 +69,16 @@ export function buildModel(raw: RawGraph, primaryId?: string): Model {
   const primary =
     (wanted && rawById.has(wanted) ? wanted : undefined) ?? ids.find((id) => rawById.get(id)!.group === 'root') ?? ids[0];
   const roots: string[] = [primary];
-  for (const id of ids) {
-    if (id === primary) continue;
-    const g = rawById.get(id)!.group;
-    if (g === 'root' || (RELATED_GROUPS.has(g) && out.get(id)!.length > 0)) roots.push(id);
+  for (const c of cases) if (rawById.has(c.domain) && !roots.includes(c.domain)) roots.push(c.domain);
+  if (!cases.length) {
+    for (const id of ids) {
+      if (id === primary) continue;
+      const g = rawById.get(id)!.group;
+      if (g === 'root' || (RELATED_GROUPS.has(g) && out.get(id)!.length > 0)) roots.push(id);
+    }
   }
   const rootSet = new Set(roots);
+  const junctions = new Set([...shared.keys()].filter((id) => !rootSet.has(id)));
 
   /* 3. Иерархия: обход в ширину сразу от всех корней */
   const parent = new Map<string, string | null>();
@@ -137,37 +86,54 @@ export function buildModel(raw: RawGraph, primaryId?: string): Model {
   for (const id of ids) kids.set(id, []);
   for (const r of roots) parent.set(r, null);
 
+  // Общая сущность не принадлежит одной ветке, её место между делами
+  for (const id of junctions) parent.set(id, null);
+
+  const owner = new Map<string, string>(roots.map((id) => [id, id]));
+  const rootCase = new Map(cases.map((c) => [c.domain, c.id]));
+  const allowed = (id: string, root: string, edge?: Edge) => {
+    const caseId = rootCase.get(root);
+    const membership = rawById.get(id)?.caseIds;
+    return caseId === undefined || ((!membership || membership.includes(caseId)) && (!edge?.caseIds || edge.caseIds.includes(caseId)));
+  };
+  const attach = (id: string, p: string, root: string) => {
+    parent.set(id, p);
+    kids.get(p)!.push(id);
+    owner.set(id, root);
+  };
+
   const queue = [...roots];
   for (let q = 0; q < queue.length; q++) {
     const cur = queue[q];
-    for (const e of out.get(cur)!) {
-      if (parent.has(e.to)) continue;
-      parent.set(e.to, cur);
-      kids.get(cur)!.push(e.to);
+    const root = owner.get(cur)!;
+    for (const e of [...out.get(cur)!].sort((a, b) => a.to.localeCompare(b.to))) {
+      if (parent.has(e.to) || !allowed(e.to, root, e)) continue;
+      attach(e.to, cur, root);
       queue.push(e.to);
     }
   }
 
-  // узлы, до которых не дошли по направлению связей: цепляем к любому соседу
+  // Если путь прерван общей сущностью, продолжаем от реального соседа внутри того же дела
   let changed = true;
   while (changed) {
     changed = false;
     for (const id of ids) {
       if (parent.has(id)) continue;
-      const viaIn = inn.get(id)!.find((e) => parent.has(e.from));
-      const viaOut = out.get(id)!.find((e) => parent.has(e.to));
-      const p = viaIn ? viaIn.from : viaOut ? viaOut.to : null;
-      if (p !== null) {
-        parent.set(id, p);
-        kids.get(p)!.push(id);
+      const candidates = [...inn.get(id)!, ...out.get(id)!];
+      for (const e of candidates) {
+        const p = e.from === id ? e.to : e.from;
+        const root = owner.get(p);
+        if (!root || !allowed(id, root, e)) continue;
+        attach(id, p, root);
         changed = true;
+        break;
       }
     }
   }
   for (const id of ids) {
     if (!parent.has(id)) {
-      parent.set(id, primary);
-      kids.get(primary)!.push(id);
+      const root = rawById.get(id)!.caseIds?.map((caseId) => caseRoot.get(caseId)).find((r) => r && rootSet.has(r)) ?? primary;
+      attach(id, root, root);
     }
   }
 
@@ -186,12 +152,17 @@ export function buildModel(raw: RawGraph, primaryId?: string): Model {
       depth: 0,
       cluster: '',
       count: 0,
+      shared: shared.get(id),
     });
   }
 
   /* 5. Узлы-группы: «от домена всё расходится вниз по группам» */
   for (const id of ids) {
-    const kidIds = kids.get(id)!;
+    const kidIds = kids.get(id)!.sort((a, b) => {
+      const an = rawById.get(a)!;
+      const bn = rawById.get(b)!;
+      return getGroup(an.group).order - getGroup(bn.group).order || an.label.localeCompare(bn.label) || a.localeCompare(b);
+    });
     if (kidIds.length === 0) continue;
 
     const byGroup = new Map<string, string[]>();
@@ -253,6 +224,15 @@ export function buildModel(raw: RawGraph, primaryId?: string): Model {
     }
   }
 
+  // Нитки обозначают присутствие одной сущности в нескольких делах, а не новый DNS-факт
+  const threads: Edge[] = [];
+  for (const [id, caseIds] of shared) {
+    for (const caseId of caseIds) {
+      const root = caseRoot.get(caseId);
+      if (root && root !== id && rootSet.has(root)) threads.push({ from: root, to: id, label: 'Общая сущность' });
+    }
+  }
+
   /* 7. Классификация настоящих связей */
   const cross: Edge[] = [];
   const bridges: Edge[] = [];
@@ -271,7 +251,7 @@ export function buildModel(raw: RawGraph, primaryId?: string): Model {
     else byGroup.set(g, [id]);
   }
 
-  return { nodes, roots, primary, structure, cross, bridges, links, adj, byGroup };
+  return { nodes, roots, primary, cases, connections, shared, threads, structure, cross, bridges, links, adj, byGroup };
 }
 
 /** Цепочка предков от ближайшего родителя до корня */
@@ -291,7 +271,16 @@ export function ancestors(model: Model, id: string): string[] {
 export function defaultExpanded(model: Model): Set<string> {
   const set = new Set<string>(model.roots);
   model.nodes.forEach((n) => {
-    if (n.kind === 'group' && n.count <= AUTO_EXPAND_MAX) set.add(n.id);
+    if (n.kind === 'group' && n.count <= AUTO_EXPAND_MAX && (!model.cases.length || n.cluster === model.primary)) set.add(n.id);
+    // Раскрываем короткие пути до общих улик, но не сотни соседних веток
+    if (n.shared) {
+      for (const e of model.adj.get(n.id) ?? []) {
+        const other = model.nodes.get(e.from === n.id ? e.to : e.from);
+        if (!other) continue;
+        const path = ancestors(model, other.id);
+        if (path.every((id) => (model.nodes.get(id)?.children.length ?? 0) <= AUTO_EXPAND_MAX)) path.forEach((id) => set.add(id));
+      }
+    }
   });
   return set;
 }
@@ -313,6 +302,7 @@ export function visibleKids(
   const kids = new Map<string, string[]>();
   const stack = [...model.roots];
   for (const r of model.roots) visible.add(r);
+  for (const id of model.shared.keys()) visible.add(id);
 
   while (stack.length) {
     const id = stack.pop()!;

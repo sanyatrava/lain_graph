@@ -45,6 +45,7 @@ export function NodePopup({ node, model, innerRef }: Props) {
         </strong>
       </div>
       <div style={{ color: THEME.muted, marginTop: 2 }}>{group.title}</div>
+      {node.shared && <div style={{ color: THEME.thread, marginTop: 4 }}>Общая сущность / {node.shared.length} дел</div>}
 
       {description && (
         <div style={{ marginTop: 8, color: '#b4bfcd', wordBreak: 'break-word' }}>{shorten(description, 120)}</div>
@@ -55,7 +56,7 @@ export function NodePopup({ node, model, innerRef }: Props) {
           <span style={{ wordBreak: 'break-word' }}>{shorten(String(v), 44)}</span>
         </div>
       ))}
-      <div style={{ marginTop: 8, color: THEME.accent }}>Связей: {links}. Клик по узлу ещё раз скроет подсветку.</div>
+      <div style={{ marginTop: 8, color: THEME.accent }}>Связей: {links} / повторный клик скроет подсветку</div>
     </div>
   );
 }

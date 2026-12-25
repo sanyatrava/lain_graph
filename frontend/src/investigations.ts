@@ -1,14 +1,7 @@
 import { normalizeGraphPayload } from './api';
-import type { RawGraph } from './types';
+import type { RawGraph, SavedCase } from './types';
 
-export interface InvestigationItem {
-  id: number;
-  domain: string;
-  status: string;
-  createdAt: string;
-  updatedAt?: string;
-  entities?: number;
-}
+export type InvestigationItem = SavedCase;
 
 interface BackendInvestigationItem {
   id: number;
@@ -53,9 +46,9 @@ export async function fetchInvestigationGraph(id: number): Promise<RawGraph | nu
   return normalizeGraphPayload(await res.json());
 }
 
-export async function fetchInvestigationNetwork(activeId?: number): Promise<RawGraph> {
+export async function fetchInvestigationNetwork(activeId?: number, signal?: AbortSignal): Promise<RawGraph> {
   const query = activeId ? `?active_id=${encodeURIComponent(activeId)}` : '';
-  const res = await fetch(`${API_BASE}/network${query}`);
+  const res = await fetch(`${API_BASE}/network${query}`, { signal });
   if (!res.ok) {
     throw new Error(`Ошибка загрузки общей сети (${res.status})`);
   }

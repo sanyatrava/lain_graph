@@ -2,11 +2,11 @@ import type { Model, Point } from '../types';
 import type { Metrics } from './metrics';
 
 const H_GAP = 14; // зазор между обычными соседями
-const BRANCH_GAP = 46; // зазор рядом с «крупными» узлами
-const V_GAP = 52; // зазор между родителем и детьми
+const BRANCH_GAP = 34; // зазор рядом с «крупными» узлами
+const V_GAP = 42; // зазор между родителем и детьми
 const ROW_GAP = 16; // зазор между рядами
 const ROW_MAX = 760; // ширина ряда листьев
-const ROW_MAX_BRANCH = 2600; // ширина ряда крупных веток
+const ROW_MAX_BRANCH = 1200; // ширина ряда крупных веток
 const CLUSTER_GAP = 220; // зазор между стволами связанных доменов
 
 interface Row {

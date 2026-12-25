@@ -4,6 +4,7 @@ import { layoutTree } from './Layouttree';
 import type { Metrics } from './metrics';
 import { nodeMetrics } from './metrics';
 import { visibleKids } from './model';
+import { evidenceOrder } from './connections';
 
 export interface LayoutResult {
   visible: Set<string>;
@@ -15,6 +16,70 @@ export interface LayoutResult {
   bounds: Bounds;
   /** Порядок, в котором узлам выдаются подписи: сначала самые важные */
   labelOrder: string[];
+}
+
+// Два столбца дел, между ними общие сущности
+// Размер каждого блока определяется реальной геометрией веток, включая облака
+function layoutCases(model: Model, pos: Map<string, Point>, clouds: Cloud[], metrics: Map<string, Metrics>): void {
+  if (!model.cases.length) return;
+  const junctions = [...model.shared.keys()].filter((id) => !pos.has(id));
+  if (model.roots.length < 2 && !junctions.length) return;
+  const bounds = new Map<string, Bounds>();
+  const include = (id: string, x: number, y: number, hw: number, hh: number) => {
+    const root = model.nodes.get(id)?.cluster;
+    if (!root) return;
+    const b = bounds.get(root) ?? { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+    b.minX = Math.min(b.minX, x - hw);
+    b.maxX = Math.max(b.maxX, x + hw);
+    b.minY = Math.min(b.minY, y - hh);
+    b.maxY = Math.max(b.maxY, y + hh);
+    bounds.set(root, b);
+  };
+
+  pos.forEach((p, id) => {
+    const m = metrics.get(id)!;
+    include(id, p.x, p.y, m.w / 2, m.h / 2);
+  });
+  for (const c of clouds) include(c.id, c.x, c.y, c.r, c.r);
+
+  const cols = Math.min(3, Math.max(1, Math.ceil(junctions.length / 16)));
+  const cardW = Math.max(160, ...junctions.map((id) => metrics.get(id)!.w)) + 18;
+  const lane = junctions.length ? cardW * cols + 100 : 110;
+  const shift = new Map<string, Point>();
+  let top = 0;
+  for (let i = 0; i < model.roots.length; i += 2) {
+    let rowH = 0;
+    for (let j = 0; j < 2; j++) {
+      const root = model.roots[i + j];
+      const b = bounds.get(root);
+      if (!b) continue;
+      shift.set(root, { x: j === 0 ? -lane / 2 - b.maxX : lane / 2 - b.minX, y: top - b.minY });
+      rowH = Math.max(rowH, b.maxY - b.minY);
+    }
+    top += rowH + 76;
+  }
+  pos.forEach((p, id) => {
+    const d = shift.get(model.nodes.get(id)!.cluster);
+    if (d) pos.set(id, { x: p.x + d.x, y: p.y + d.y });
+  });
+  for (const c of clouds) {
+    const d = shift.get(model.nodes.get(c.id)!.cluster);
+    if (d) { c.x += d.x; c.y += d.y; }
+  }
+
+  const rootOf = new Map(model.cases.map((c) => [c.id, c.domain]));
+  const meanY = (id: string) => {
+    const ys = (model.shared.get(id) ?? []).map((caseId) => pos.get(rootOf.get(caseId) ?? '')?.y).filter((y): y is number => y !== undefined);
+    return ys.length ? ys.reduce((sum, y) => sum + y, 0) / ys.length : 0;
+  };
+  junctions.sort((a, b) => meanY(a) - meanY(b) || evidenceOrder(model.nodes.get(a)!.raw!, model.nodes.get(b)!.raw!));
+  const cursors = Array.from({ length: cols }, () => -Infinity);
+  junctions.forEach((id, i) => {
+    const col = i % cols;
+    const y = Math.max(meanY(id), cursors[col] + 45);
+    cursors[col] = y;
+    pos.set(id, { x: (col - (cols - 1) / 2) * cardW, y });
+  });
 }
 
 /**
@@ -48,6 +113,8 @@ export function computeLayout(
   } else {
     pos = layoutTree(model, kids, metrics);
   }
+
+  layoutCases(model, pos, clouds, metrics);
 
   let minX = Infinity;
   let minY = Infinity;

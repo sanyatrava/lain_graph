@@ -10,6 +10,7 @@ export const THEME = {
   muted: '#7d91a3',
   dim: '#4d6172',
   accent: '#ff8b5c',
+  thread: '#f05b64',
   accentSoft: 'rgba(255,139,92,0.14)',
 } as const;
 

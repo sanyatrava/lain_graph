@@ -95,7 +95,7 @@ function pick(s: CanvasState, sx: number, sy: number): Hit | null {
 
     if (m.pill) {
       const pad = 3 / cam.k;
-      if (Math.abs(wx - r.x) <= m.w / 2 + pad && Math.abs(wy - r.y) <= m.h / 2 + pad) return { id: r.id, badge: false };
+      if (Math.abs(wx - r.x) <= m.w / 2 + pad && Math.abs(wy - r.y) <= m.h / 2 + pad) return { id: r.id, badge: n.children.length > 0 && wx > r.x + m.w / 2 - 25 };
       continue;
     }
     if (n.children.length > 0) {
@@ -377,7 +377,7 @@ export function GraphCanvas({
 
     const layout = computeLayout(model, expanded, mode, s.metrics);
     s.layout = layout;
-    s.scene.retarget(model, layout.pos, layout.visible);
+    s.scene.retarget(model, layout.pos, layout.visible, mode === 'cloud');
     s.dirty = true;
 
     if (reset || modeChanged) {

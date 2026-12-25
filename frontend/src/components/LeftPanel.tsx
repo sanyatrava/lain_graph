@@ -1,5 +1,4 @@
 import React from 'react';
-import type { InvestigationItem } from '../investigations';
 import type { LoadStatus } from '../hooks/useGraphData';
 import { FONT, THEME } from '../theme';
 import type { Model, SourceStatus } from '../types';
@@ -20,8 +19,6 @@ interface Props {
   visible: Set<string>;
   selectedId: string | null;
   onPick: (id: string) => void;
-  currentInvestigationId?: number;
-  onOpenInvestigation: (item: InvestigationItem) => void;
 }
 
 export function LeftPanel(p: Props) {
@@ -43,12 +40,9 @@ export function LeftPanel(p: Props) {
 
       <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
         <InvestigationsTab
-          active
-          currentId={p.currentInvestigationId}
           status={p.status}
           onStart={p.onStart}
           onDemo={p.onDemo}
-          onOpen={p.onOpenInvestigation}
         />
         {p.sources && <SourcesList sources={p.sources} retrying={p.retrying} onRetry={p.onRetry} />}
         <GroupsList model={p.model} visible={p.visible} selectedId={p.selectedId} onPick={p.onPick} />

@@ -42,8 +42,8 @@ export class Scene {
     this.nodes.clear();
   }
 
-  retarget(model: Model, layout: Map<string, Point>, visible: Set<string>): void {
-    this.drift = visible.size <= DRIFT_MAX_NODES;
+  retarget(model: Model, layout: Map<string, Point>, visible: Set<string>, cloud = false): void {
+    this.drift = cloud && visible.size <= DRIFT_MAX_NODES;
 
     for (const id of visible) {
       const t = layout.get(id);
@@ -77,7 +77,7 @@ export class Scene {
         parent,
         ph: Math.random() * Math.PI * 2,
         freq: 0.55 + Math.random() * 0.5,
-        amp: isRoot ? 1.2 : hub ? 1.9 : 2.6,
+        amp: isRoot ? 0 : hub ? 0.65 : 1.1,
         light: isRoot ? 0.15 : hub ? 0.45 : 1,
         size,
       });
@@ -139,12 +139,12 @@ export class Scene {
     let active = false;
 
     const visible = [...this.nodes.values()].filter((node) => node.vis && node.a > 0.25);
-    if (visible.length <= 360) {
+    if (this.drift && visible.length <= 360) {
       for (let i = 0; i < visible.length; i++) {
         const a = visible[i];
         for (let j = i + 1; j < visible.length; j++) {
           const b = visible[j];
-          if (a.parent !== b.parent) continue;
+          if (!a.parent || a.parent !== b.parent) continue;
           let dx = b.x - a.x;
           let dy = b.y - a.y;
           let distance = Math.hypot(dx, dy);
@@ -153,7 +153,7 @@ export class Scene {
             dy = Math.sin((j + 1) * 1.7);
             distance = 1;
           }
-          const minimum = a.size + b.size + 8;
+          const minimum = Math.min(a.size + b.size + 2, Math.hypot(a.tx - b.tx, a.ty - b.ty));
           if (distance >= minimum) continue;
           const push = Math.min(1.8, (minimum - distance) * 0.035);
           const nx = dx / distance;

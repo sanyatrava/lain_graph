@@ -1,5 +1,5 @@
 import { sourceInfo } from './sources';
-import type { GraphMeta, GraphPatch, RawGraph, RawLink, RawNode, SourceStatus } from './types';
+import type { GraphMeta, GraphPatch, RawGraph, RawLink, RawNode, SavedCase, SourceStatus } from './types';
 
 export const API_BASE = '/api';
 export const API_URL = `${API_BASE}/dns-graph`;
@@ -20,6 +20,25 @@ function normalizeDetails(d: unknown): Record<string, string> | undefined {
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+function caseIds(value: unknown): number[] | undefined {
+  return Array.isArray(value) ? [...new Set(value.filter((id): id is number => typeof id === 'number'))] : undefined;
+}
+
+function normalizeCases(value: unknown): SavedCase[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.filter(isRec).flatMap((item) => {
+    if (typeof item.id !== 'number' || typeof item.domain !== 'string') return [];
+    return [{
+      id: item.id,
+      domain: item.domain,
+      status: typeof item.status === 'string' ? item.status : '',
+      createdAt: typeof item.created_at === 'string' ? item.created_at : '',
+      updatedAt: typeof item.updated_at === 'string' ? item.updated_at : undefined,
+      entities: typeof item.entities_count === 'number' ? item.entities_count : undefined,
+    }];
+  });
+}
+
 function normalizeNodes(list: unknown): RawNode[] {
   if (!Array.isArray(list)) return [];
   const out: RawNode[] = [];
@@ -32,6 +51,7 @@ function normalizeNodes(list: unknown): RawNode[] {
       title: typeof item.title === 'string' ? item.title : undefined,
       description: typeof item.description === 'string' ? item.description : undefined,
       details: normalizeDetails(item.details),
+      caseIds: caseIds(item.case_ids),
     });
   }
   return out;
@@ -42,7 +62,7 @@ function normalizeLinks(list: unknown): RawLink[] {
   const out: RawLink[] = [];
   for (const item of list) {
     if (!isRec(item) || typeof item.source !== 'string' || typeof item.target !== 'string') continue;
-    out.push({ source: item.source, target: item.target, label: typeof item.label === 'string' ? item.label : '' });
+    out.push({ source: item.source, target: item.target, label: typeof item.label === 'string' ? item.label : '', caseIds: caseIds(item.case_ids) });
   }
   return out;
 }
@@ -86,7 +106,7 @@ export function normalizeMeta(meta: unknown): GraphMeta | undefined {
       ips: typeof c.ips === 'number' ? c.ips : 0,
     };
   }
-  return { sources, counts, investigationId, runId };
+  return { sources, counts, investigationId, runId, cases: normalizeCases(meta.cases) };
 }
 
 export function describeError(e: unknown, timedOut: boolean, timeoutSec: number): string {
