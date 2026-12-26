@@ -1,10 +1,19 @@
+import {
+  forceCollide,
+  forceLink,
+  forceManyBody,
+  forceSimulation,
+  type Force,
+  type Simulation,
+  type SimulationLinkDatum,
+} from 'd3-force';
 import type { Model, Point } from '../types';
+import type { LayoutResult } from './layout';
 
-const SPRING_K = 0.075; // жёсткость пружины
-const SPRING_DAMP = 0.82; // затухание
-const FADE = 0.15; // скорость появления и исчезновения
-const DRIFT_MAX_NODES = 700; // при большем числе узлов лёгкое покачивание отключается
-const MAX_V = 18;
+const FADE = 0.2; // скорость появления и исчезновения
+const MAX_V = 32; // максимальная скорость за тик
+const DRIFT_MAX_NODES = 420;
+const SETTLE_ALPHA = 0.006;
 
 export interface RNode {
   id: string;
@@ -14,195 +23,240 @@ export interface RNode {
   vy: number;
   tx: number;
   ty: number;
-  /** Прозрачность: 0 скрыт, 1 виден */
   a: number;
   vis: boolean;
-  /** Родитель: дети тянутся за ним, поэтому облако двигается целиком и с запаздыванием */
   parent: string | null;
-  /** Параметры лёгкого покачивания */
   ph: number;
-  freq: number;
   amp: number;
-  /** Насколько узел «лёгкий»: листья реагируют на движение сильнее, чем крупные узлы */
-  light: number;
-  /** Примерный радиус тела для локального раздвижения соседей */
   size: number;
+  strength: number;
+  restX: number;
+  restY: number;
+}
+
+interface ForceLink extends SimulationLinkDatum<RNode> {
+  distance: number;
+  strength: number;
+}
+
+/** Якоря удерживают форму ветки даже в конце остывания симуляции */
+function anchorForce(): Force<RNode, ForceLink> {
+  let nodes: RNode[] = [];
+  const force = (alpha: number) => {
+    for (const n of nodes) {
+      const strength = n.strength * Math.max(alpha, 0.18);
+      n.vx += (n.tx - n.x) * strength;
+      n.vy += (n.ty - n.y) * strength;
+    }
+  };
+  force.initialize = (next: RNode[]) => { nodes = next; };
+  return force;
+}
+
+/** Ограничиваем скорость до интеграции d3-force, включая импульс столкновения */
+function limitForce(): Force<RNode, ForceLink> {
+  let nodes: RNode[] = [];
+  const force = () => {
+    for (const n of nodes) {
+      const speed = Math.hypot(n.vx, n.vy);
+      if (speed > MAX_V) {
+        n.vx *= MAX_V / speed;
+        n.vy *= MAX_V / speed;
+      }
+    }
+  };
+  force.initialize = (next: RNode[]) => { nodes = next; };
+  return force;
 }
 
 /**
- * Анимированные позиции узлов. Раскладка задаёт цели, сцена подводит к ним узлы мягкими пружинами.
- * Дети следуют за родителем с запаздыванием, а в покое узлы чуть покачиваются, как облачка.
- * Новые узлы вылетают из родителя, свёрнутые уезжают в него и гаснут.
+ * Раскладка определяет геометрию, d3-force отвечает за движение
+ * Длина каждой связи соответствует её расстоянию в раскладке
  */
 export class Scene {
   nodes = new Map<string, RNode>();
+  private simulation: Simulation<RNode, ForceLink> | null = null;
+  private running = false;
   private drift = false;
+  private lastDrift = 0;
 
   clear(): void {
+    this.simulation?.stop();
+    this.simulation = null;
+    this.running = false;
+    this.drift = false;
     this.nodes.clear();
   }
 
-  retarget(model: Model, layout: Map<string, Point>, visible: Set<string>, cloud = false): void {
-    this.drift = cloud && visible.size <= DRIFT_MAX_NODES;
+  retarget(model: Model, layout: LayoutResult, cloud = false): void {
+    const { pos, visible, metrics } = layout;
+    const initial = this.nodes.size === 0;
+    this.drift = visible.size <= DRIFT_MAX_NODES;
+    const roots = new Set(model.roots);
 
     for (const id of visible) {
-      const t = layout.get(id);
-      if (!t) continue;
-      const n = model.nodes.get(id);
-      const parent = n?.parent ?? null;
-      const isRoot = parent === null;
-      const hub = !!n && (n.kind === 'group' || n.children.length > 0);
-      const size = isRoot ? 34 : n?.kind === 'group' ? 23 : n?.children.length ? 17 : 10;
+      const target = pos.get(id);
+      const node = model.nodes.get(id);
+      const m = metrics.get(id);
+      if (!target || !node || !m) continue;
 
+      const parent = node.parent;
+      const isRoot = roots.has(id);
+      const size = m.pill ? m.h / 2 + 3 : m.r + 3;
+      const strength = isRoot || node.shared ? 0.84 : m.pill ? 0.68 : 0.55;
+      const amp = isRoot ? 0.4 : node.shared ? 0.65 : cloud ? 1.4 : 0.8;
       const existing = this.nodes.get(id);
+
       if (existing) {
-        existing.tx = t.x;
-        existing.ty = t.y;
-        existing.vis = true;
-        existing.parent = parent;
-        existing.size = size;
+        Object.assign(existing, { tx: target.x, ty: target.y, vis: true, parent, size, strength, amp });
+        existing.vx *= 0.25;
+        existing.vy *= 0.25;
         continue;
       }
-      const from = this.spawnPoint(model, id, layout) ?? t;
+
+      // Новые узлы появляются рядом со своим местом, без общей кучи у родителя
+      const from = initial ? target : this.spawnPoint(model, id, pos) ?? target;
+      const dx = from.x - target.x;
+      const dy = from.y - target.y;
+      const shift = Math.min(1, 24 / Math.max(1, Math.hypot(dx, dy)));
+      const x = target.x + dx * shift;
+      const y = target.y + dy * shift;
       this.nodes.set(id, {
-        id,
-        x: from.x,
-        y: from.y,
-        vx: 0,
-        vy: 0,
-        tx: t.x,
-        ty: t.y,
-        a: 0,
-        vis: true,
-        parent,
-        ph: Math.random() * Math.PI * 2,
-        freq: 0.55 + Math.random() * 0.5,
-        amp: isRoot ? 0 : hub ? 0.65 : 1.1,
-        light: isRoot ? 0.15 : hub ? 0.45 : 1,
-        size,
+        id, x, y, vx: 0, vy: 0, tx: target.x, ty: target.y,
+        a: 0, vis: true, parent, ph: this.seed(id), amp, size, strength, restX: x, restY: y,
       });
     }
 
-    this.nodes.forEach((r, id) => {
+    // Исчезающие узлы больше не участвуют в силах и не толкают открытые ветки
+    this.nodes.forEach((node, id) => {
       if (visible.has(id)) return;
-      r.vis = false;
-      const target = this.nearestVisibleTarget(model, id, visible, layout);
-      if (target) {
-        r.tx = target.x;
-        r.ty = target.y;
-      }
+      node.vis = false;
+      node.vx = 0;
+      node.vy = 0;
+      const target = this.nearestVisibleTarget(model, id, visible, pos);
+      if (target) { node.tx = target.x; node.ty = target.y; }
     });
+
+    this.rebuildSimulation(model);
   }
 
-  /** Лёгкий толчок всем узлам (например, при перетаскивании холста): узлы чуть отстают и возвращаются */
-  impulse(dx: number, dy: number): void {
-    this.nodes.forEach((r) => {
-      r.vx = Math.max(-MAX_V, Math.min(MAX_V, r.vx - dx * 0.2 * r.light));
-      r.vy = Math.max(-MAX_V, Math.min(MAX_V, r.vy - dy * 0.2 * r.light));
-    });
-  }
-
-  /** Откуда вылетает новый узел: текущая позиция ближайшего предка */
-  private spawnPoint(model: Model, id: string, layout: Map<string, Point>): Point | null {
-    let cur = model.nodes.get(id)?.parent ?? null;
-    const guard = new Set<string>();
-    while (cur && !guard.has(cur)) {
-      guard.add(cur);
-      const r = this.nodes.get(cur);
-      if (r) return { x: r.x, y: r.y };
-      const t = layout.get(cur);
-      if (t) return t;
-      cur = model.nodes.get(cur)?.parent ?? null;
-    }
-    return null;
-  }
-
-  private nearestVisibleTarget(
-    model: Model,
-    id: string,
-    visible: Set<string>,
-    layout: Map<string, Point>
-  ): Point | null {
-    let cur = model.nodes.get(id)?.parent ?? null;
-    const guard = new Set<string>();
-    while (cur && !guard.has(cur)) {
-      guard.add(cur);
-      if (visible.has(cur)) return layout.get(cur) ?? null;
-      cur = model.nodes.get(cur)?.parent ?? null;
-    }
-    return null;
-  }
-
-  /** Один шаг анимации. Возвращает true, пока что-то движется (в том числе покачивание) */
   step(now: number): boolean {
-    const t = now / 1000;
     let active = false;
-
-    const visible = [...this.nodes.values()].filter((node) => node.vis && node.a > 0.25);
-    if (this.drift && visible.length <= 360) {
-      for (let i = 0; i < visible.length; i++) {
-        const a = visible[i];
-        for (let j = i + 1; j < visible.length; j++) {
-          const b = visible[j];
-          if (!a.parent || a.parent !== b.parent) continue;
-          let dx = b.x - a.x;
-          let dy = b.y - a.y;
-          let distance = Math.hypot(dx, dy);
-          if (distance < 0.01) {
-            dx = Math.cos((i + 1) * 2.1);
-            dy = Math.sin((j + 1) * 1.7);
-            distance = 1;
-          }
-          const minimum = Math.min(a.size + b.size + 2, Math.hypot(a.tx - b.tx, a.ty - b.ty));
-          if (distance >= minimum) continue;
-          const push = Math.min(1.8, (minimum - distance) * 0.035);
-          const nx = dx / distance;
-          const ny = dy / distance;
-          a.vx -= nx * push * a.light;
-          a.vy -= ny * push * a.light;
-          b.vx += nx * push * b.light;
-          b.vy += ny * push * b.light;
-          active = true;
+    const sim = this.simulation;
+    if (sim && this.running) {
+      sim.tick(sim.alpha() > 0.15 ? 2 : 1);
+      active = true;
+      if (sim.alpha() <= SETTLE_ALPHA && sim.nodes().every((n) => Math.hypot(n.vx, n.vy) < 0.12)) {
+        this.running = false;
+        for (const n of sim.nodes()) {
+          n.restX = n.x;
+          n.restY = n.y;
+          n.vx = 0;
+          n.vy = 0;
         }
       }
     }
 
-    // Map хранит родителей раньше детей, поэтому родитель уже обновлён к моменту ребёнка
-    this.nodes.forEach((r, id) => {
-      const p = r.parent ? this.nodes.get(r.parent) : undefined;
-      let gx = p ? p.x + (r.tx - p.tx) : r.tx;
-      let gy = p ? p.y + (r.ty - p.ty) : r.ty;
-      if (this.drift && r.vis) {
-        gx += Math.sin(t * r.freq + r.ph) * r.amp;
-        gy += Math.cos(t * r.freq * 0.83 + r.ph * 1.3) * r.amp;
+    // После стабилизации остаётся только тихое покачивание около итоговых точек
+    if (!this.running && this.drift && now - this.lastDrift >= 32) {
+      this.lastDrift = now;
+      const t = now / 1000;
+      for (const n of this.nodes.values()) {
+        if (!n.vis) continue;
+        n.x = n.restX + Math.sin(t * 0.7 + n.ph) * n.amp;
+        n.y = n.restY + Math.cos(t * 0.57 + n.ph) * n.amp;
       }
+      active = true;
+    }
 
-      const dx = gx - r.x;
-      const dy = gy - r.y;
-      r.vx = Math.max(-MAX_V, Math.min(MAX_V, (r.vx + dx * SPRING_K) * SPRING_DAMP));
-      r.vy = Math.max(-MAX_V, Math.min(MAX_V, (r.vy + dy * SPRING_K) * SPRING_DAMP));
-      r.x += r.vx;
-      r.y += r.vy;
-
-      const target = r.vis ? 1 : 0;
-      r.a += (target - r.a) * FADE;
-
-      if (!r.vis && r.a < 0.02) {
-        this.nodes.delete(id);
+    for (const n of this.nodes.values()) {
+      if (!n.vis) {
+        n.x += (n.tx - n.x) * 0.2;
+        n.y += (n.ty - n.y) * 0.2;
+      }
+      const target = n.vis ? 1 : 0;
+      if (Math.abs(target - n.a) > 0.01) {
+        n.a += (target - n.a) * FADE;
         active = true;
-        return;
+      } else {
+        n.a = target;
       }
-      if (
-        (this.drift && r.vis) ||
-        Math.abs(dx) > 0.2 ||
-        Math.abs(dy) > 0.2 ||
-        Math.abs(r.vx) > 0.05 ||
-        Math.abs(r.vy) > 0.05 ||
-        Math.abs(target - r.a) > 0.01
-      ) {
+      if (!n.vis && n.a < 0.02) {
+        this.nodes.delete(n.id);
         active = true;
       }
-    });
+    }
     return active;
+  }
+
+  private rebuildSimulation(model: Model): void {
+    const nodes = [...this.nodes.values()].filter((n) => n.vis);
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    const links: ForceLink[] = [];
+    const seen = new Set<string>();
+
+    const add = (from: string, to: string, strength: number): void => {
+      const a = byId.get(from);
+      const b = byId.get(to);
+      if (!a || !b || a === b) return;
+      const key = JSON.stringify([from, to].sort());
+      if (seen.has(key)) return;
+      seen.add(key);
+      links.push({
+        source: a,
+        target: b,
+        distance: Math.max(1, Math.hypot(a.tx - b.tx, a.ty - b.ty)),
+        strength,
+      });
+    };
+
+    for (const e of model.structure) add(e.from, e.to, 0.10);
+    for (const e of model.threads) add(e.from, e.to, 0.035);
+    for (const e of model.bridges) add(e.from, e.to, 0.025);
+
+    this.simulation?.stop();
+    this.simulation = forceSimulation<RNode, ForceLink>(nodes)
+      .velocityDecay(0.57)
+      .alphaDecay(0.075)
+      .alphaMin(SETTLE_ALPHA)
+      .alpha(nodes.length ? 0.85 : 0)
+      .force('anchor', anchorForce())
+      .force('link', forceLink<RNode, ForceLink>(links).distance((l) => l.distance).strength((l) => l.strength))
+      .force('charge', forceManyBody<RNode>().strength((n) => n.size > 16 ? -22 : -12).distanceMax(150))
+      .force('collide', forceCollide<RNode>().radius((n) => n.size).strength(0.5).iterations(1))
+      .force('limit', limitForce())
+      .stop();
+    this.running = nodes.length > 0;
+  }
+
+  private spawnPoint(model: Model, id: string, layout: Map<string, Point>): Point | null {
+    let current = model.nodes.get(id)?.parent ?? null;
+    const guard = new Set<string>();
+    while (current && !guard.has(current)) {
+      guard.add(current);
+      const node = this.nodes.get(current);
+      if (node) return { x: node.x, y: node.y };
+      const target = layout.get(current);
+      if (target) return target;
+      current = model.nodes.get(current)?.parent ?? null;
+    }
+    return null;
+  }
+
+  private nearestVisibleTarget(model: Model, id: string, visible: Set<string>, layout: Map<string, Point>): Point | null {
+    let current = model.nodes.get(id)?.parent ?? null;
+    const guard = new Set<string>();
+    while (current && !guard.has(current)) {
+      guard.add(current);
+      if (visible.has(current)) return layout.get(current) ?? null;
+      current = model.nodes.get(current)?.parent ?? null;
+    }
+    return null;
+  }
+
+  private seed(value: string): number {
+    let hash = 2166136261;
+    for (let i = 0; i < value.length; i++) hash = Math.imul(hash ^ value.charCodeAt(i), 16777619);
+    return ((hash >>> 0) / 4294967295) * Math.PI * 2;
   }
 }

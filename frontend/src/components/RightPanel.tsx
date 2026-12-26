@@ -2,6 +2,7 @@ import React from 'react';
 import { getGroup } from '../groups';
 import { cleanLabel, mxPriority } from '../graph/labels';
 import { evidenceType } from '../graph/connections';
+import { ancestors } from '../graph/model';
 import { FONT, THEME } from '../theme';
 import type { Model } from '../types';
 import { Icon } from './Icon';
@@ -13,6 +14,7 @@ interface Props {
   onPick: (id: string) => void;
   onHide: () => void;
   onRevealConnections: (id: string) => void;
+  expanded: Set<string>;
 }
 
 const sectionTitle: React.CSSProperties = {
@@ -23,7 +25,7 @@ const sectionTitle: React.CSSProperties = {
   color: THEME.muted,
 };
 
-export function RightPanel({ model, visible, selectedId, onPick, onHide, onRevealConnections }: Props) {
+export function RightPanel({ model, visible, selectedId, onPick, onHide, onRevealConnections, expanded }: Props) {
   const node = selectedId ? model.nodes.get(selectedId) : undefined;
   const group = node ? getGroup(node.group) : null;
 
@@ -42,6 +44,7 @@ export function RightPanel({ model, visible, selectedId, onPick, onHide, onRevea
   const related = selectedCase ? model.connections.filter((c) => c.a === selectedCase.id || c.b === selectedCase.id) : [];
   const caseMembers = node?.raw?.caseIds ?? [];
   const caseButton: React.CSSProperties = { display: 'block', width: '100%', textAlign: 'left', overflowWrap: 'anywhere', fontFamily: FONT, fontSize: 12, padding: '7px 9px', border: `1px solid ${THEME.border}`, background: THEME.raised, color: THEME.text, cursor: 'pointer' };
+  const needsReveal = node?.shared ? [...(model.adj.get(node.id) ?? [])].some((edge) => { const other = edge.from === node.id ? edge.to : edge.from; return ancestors(model, other).some((id) => !expanded.has(id)); }) : false;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', color: THEME.text, fontFamily: FONT, fontSize: 13 }}>
@@ -81,7 +84,7 @@ export function RightPanel({ model, visible, selectedId, onPick, onHide, onRevea
                     <button key={c.id} onClick={() => onPick(c.domain)} style={caseButton}><span style={{ color: THEME.thread }}>●</span> {c.domain}</button>
                   ))}
                 </div>
-                <button style={{ ...caseButton, marginTop: 8, color: THEME.thread }} onClick={() => onRevealConnections(node.id)}>[+] Раскрыть связанные ветки</button>
+                {needsReveal && <button style={{ ...caseButton, marginTop: 8, color: THEME.thread }} onClick={() => onRevealConnections(node.id)}>[+] Раскрыть связанные ветки</button>}
                 <div style={{ color: THEME.muted, fontSize: 11, marginTop: 8 }}>Совпадение в сохранённых делах не доказывает общего владельца</div>
               </>
             )}

@@ -18,12 +18,21 @@ export interface LayoutResult {
   labelOrder: string[];
 }
 
-// Два столбца дел, между ними общие сущности
-// Размер каждого блока определяется реальной геометрией веток, включая облака
-function layoutCases(model: Model, pos: Map<string, Point>, clouds: Cloud[], metrics: Map<string, Metrics>): void {
-  if (!model.cases.length) return;
+// Домены стоят корнями к центру, ветки направлены наружу
+// В средней полосе остаются только общие сущности и красные нити
+function layoutCases(model: Model, pos: Map<string, Point>, clouds: Cloud[], metrics: Map<string, Metrics>, mode: LayoutMode): void {
   const junctions = [...model.shared.keys()].filter((id) => !pos.has(id));
   if (model.roots.length < 2 && !junctions.length) return;
+
+  const leftRoots = new Set(model.roots.filter((_, i) => i % 2 === 0));
+  if (mode === 'tree') {
+    pos.forEach((p, id) => {
+      const root = model.nodes.get(id)!.cluster;
+      const origin = pos.get(root);
+      if (origin && leftRoots.has(root)) pos.set(id, { x: 2 * origin.x - p.x, y: p.y });
+    });
+  }
+
   const bounds = new Map<string, Bounds>();
   const include = (id: string, x: number, y: number, hw: number, hh: number) => {
     const root = model.nodes.get(id)?.cluster;
@@ -43,20 +52,20 @@ function layoutCases(model: Model, pos: Map<string, Point>, clouds: Cloud[], met
   for (const c of clouds) include(c.id, c.x, c.y, c.r, c.r);
 
   const cols = Math.min(3, Math.max(1, Math.ceil(junctions.length / 16)));
-  const cardW = Math.max(160, ...junctions.map((id) => metrics.get(id)!.w)) + 18;
-  const lane = junctions.length ? cardW * cols + 100 : 110;
+  const cardW = Math.max(120, ...junctions.map((id) => metrics.get(id)!.w)) + 24;
+  const lane = junctions.length ? cardW * cols + 140 : 96;
   const shift = new Map<string, Point>();
-  let top = 0;
+  let bottom = 0;
   for (let i = 0; i < model.roots.length; i += 2) {
-    let rowH = 0;
-    for (let j = 0; j < 2; j++) {
-      const root = model.roots[i + j];
-      const b = bounds.get(root);
-      if (!b) continue;
-      shift.set(root, { x: j === 0 ? -lane / 2 - b.maxX : lane / 2 - b.minX, y: top - b.minY });
-      rowH = Math.max(rowH, b.maxY - b.minY);
-    }
-    top += rowH + 76;
+    const pair = model.roots.slice(i, i + 2);
+    const above = Math.max(...pair.map((root) => pos.get(root)!.y - bounds.get(root)!.minY));
+    const below = Math.max(...pair.map((root) => bounds.get(root)!.maxY - pos.get(root)!.y));
+    const y = i === 0 ? 0 : bottom + above + 100;
+    pair.forEach((root, j) => {
+      const b = bounds.get(root)!;
+      shift.set(root, { x: j === 0 ? -lane / 2 - b.maxX : lane / 2 - b.minX, y: y - pos.get(root)!.y });
+    });
+    bottom = y + below;
   }
   pos.forEach((p, id) => {
     const d = shift.get(model.nodes.get(id)!.cluster);
@@ -73,13 +82,30 @@ function layoutCases(model: Model, pos: Map<string, Point>, clouds: Cloud[], met
     return ys.length ? ys.reduce((sum, y) => sum + y, 0) / ys.length : 0;
   };
   junctions.sort((a, b) => meanY(a) - meanY(b) || evidenceOrder(model.nodes.get(a)!.raw!, model.nodes.get(b)!.raw!));
-  const cursors = Array.from({ length: cols }, () => -Infinity);
-  junctions.forEach((id, i) => {
-    const col = i % cols;
-    const y = Math.max(meanY(id), cursors[col] + 45);
-    cursors[col] = y;
-    pos.set(id, { x: (col - (cols - 1) / 2) * cardW, y });
-  });
+
+  // Общие улики центрируются относительно связанных доменов
+  // Если несколько улик претендуют на одно место, раздвигаем их в обе стороны
+  for (let col = 0; col < cols; col++) {
+    const ids = junctions.filter((_, i) => i % cols === col);
+    const gap = 48;
+    const blocks: { start: number; count: number; mean: number }[] = [];
+    ids.forEach((id, i) => {
+      blocks.push({ start: i, count: 1, mean: meanY(id) - i * gap });
+      while (blocks.length > 1) {
+        const last = blocks[blocks.length - 1];
+        const prev = blocks[blocks.length - 2];
+        if (prev.mean <= last.mean) break;
+        prev.mean = (prev.mean * prev.count + last.mean * last.count) / (prev.count + last.count);
+        prev.count += last.count;
+        blocks.pop();
+      }
+    });
+    for (const block of blocks) {
+      for (let i = block.start; i < block.start + block.count; i++) {
+        pos.set(ids[i], { x: (col - (cols - 1) / 2) * cardW, y: block.mean + i * gap });
+      }
+    }
+  }
 }
 
 /**
@@ -114,7 +140,7 @@ export function computeLayout(
     pos = layoutTree(model, kids, metrics);
   }
 
-  layoutCases(model, pos, clouds, metrics);
+  layoutCases(model, pos, clouds, metrics, mode);
 
   let minX = Infinity;
   let minY = Infinity;

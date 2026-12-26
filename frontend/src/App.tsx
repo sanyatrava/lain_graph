@@ -211,7 +211,7 @@ export default function App() {
       </aside>
 
       {/* холст */}
-      <main aria-hidden={view === 'board'} style={{ position: 'relative', flex: 1, minWidth: 0, visibility: view === 'board' ? 'hidden' : 'visible' }}>
+      <main aria-hidden={view === 'board'} style={{ position: 'relative', flex: 1, minWidth: 0, opacity: view === 'board' ? 0 : 1, transform: view === 'board' ? 'scale(0.985)' : 'scale(1)', transition: 'opacity 0.28s ease, transform 0.28s ease', pointerEvents: view === 'board' ? 'none' : 'auto' }}>
         <GraphCanvas
           model={model}
           expanded={expanded}
@@ -282,10 +282,10 @@ export default function App() {
       {/* правое выдвижное меню */}
       <aside aria-hidden={view === 'board'} style={{ ...drawer(rightOpen, RIGHT_W, 'right'), visibility: view === 'board' ? 'hidden' : 'visible' }}>
         <div style={{ width: RIGHT_W, height: '100%' }}>
-          <RightPanel model={model} visible={visible} selectedId={selectedId} onPick={reveal} onRevealConnections={revealConnections} onHide={() => setRightOpen(false)} />
+          <RightPanel model={model} visible={visible} selectedId={selectedId} onPick={reveal} onRevealConnections={revealConnections} expanded={expanded} onHide={() => setRightOpen(false)} />
         </div>
       </aside>
-      {view === 'board' && <CaseBoard currentId={raw?.meta?.investigationId} onNew={() => { setView('graph'); setLeftOpen(true); }} onOpen={handleOpenInvestigation} />}
+      <CaseBoard visible={view === 'board'} currentId={raw?.meta?.investigationId} onNew={() => { setView('graph'); setLeftOpen(true); }} onOpen={handleOpenInvestigation} />
       <Toast message={notice} />
       </div>
     </div>

@@ -9,7 +9,6 @@ import { badgeCenter, drawScene } from '../graph/render';
 import { Scene } from '../graph/scene';
 import { THEME } from '../theme';
 import type { LayoutMode, Model } from '../types';
-import { NodePopup } from './NodePopup';
 
 export interface CanvasApi {
   fit(): void;
@@ -68,7 +67,7 @@ function animateTo(s: CanvasState, to: Camera, dur: number): void {
 
 function fitNow(s: CanvasState): void {
   if (!s.layout) return;
-  animateTo(s, fitCamera(s.layout.bounds, s.w, s.h), 700);
+  animateTo(s, fitCamera(s.layout.bounds, s.w, s.h), 360);
 }
 
 function scheduleFit(s: CanvasState, ms: number): void {
@@ -121,7 +120,6 @@ export function GraphCanvas({
 }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const popupRef = useRef<HTMLDivElement>(null);
   const st = useRef<CanvasState | null>(null);
 
   // актуальные свойства для обработчиков событий
@@ -190,13 +188,13 @@ export function GraphCanvas({
         const wx = (s.w / 2 - s.cam.x) / s.cam.k;
         const wy = (s.h / 2 - s.cam.y) / s.cam.k;
         s.userMoved = true;
-        animateTo(s, { k, x: s.w / 2 - wx * k, y: s.h / 2 - wy * k }, 250);
+        animateTo(s, { k, x: s.w / 2 - wx * k, y: s.h / 2 - wy * k }, 180);
       },
       focus: (id) => {
         const t = s.layout?.pos.get(id);
         if (!t) return;
         s.userMoved = true;
-        animateTo(s, centerCamera(t.x, t.y, clamp(Math.max(s.cam.k, 0.9), MIN_ZOOM, 1.6), s.w, s.h), 650);
+        animateTo(s, centerCamera(t.x, t.y, clamp(Math.max(s.cam.k, 0.9), MIN_ZOOM, 1.6), s.w, s.h), 360);
       },
     };
 
@@ -282,7 +280,7 @@ export function GraphCanvas({
 
     /* ───── цикл: рисуем только когда что-то изменилось ───── */
     draw = () => {
-      const res = drawScene(ctx, {
+      drawScene(ctx, {
         w: s.w,
         h: s.h,
         dpr: s.dpr,
@@ -297,21 +295,6 @@ export function GraphCanvas({
         hoverId: s.hover,
       });
 
-      const el = popupRef.current;
-      if (el) {
-        if (res.selected) {
-          const pw = el.offsetWidth || 260;
-          const ph = el.offsetHeight || 120;
-          const left = clamp(res.selected.x + 20, 8, Math.max(8, s.w - pw - 8));
-          let top = res.selected.y - ph - 14;
-          if (top < 8) top = res.selected.y + 22;
-          top = clamp(top, 8, Math.max(8, s.h - ph - 8));
-          el.style.display = 'block';
-          el.style.transform = `translate(${left}px, ${top}px)`;
-        } else {
-          el.style.display = 'none';
-        }
-      }
     };
 
     let raf = 0;
@@ -377,12 +360,12 @@ export function GraphCanvas({
 
     const layout = computeLayout(model, expanded, mode, s.metrics);
     s.layout = layout;
-    s.scene.retarget(model, layout.pos, layout.visible, mode === 'cloud');
+    s.scene.retarget(model, layout, mode === 'cloud');
     s.dirty = true;
 
     if (reset || modeChanged) {
       s.userMoved = false;
-      scheduleFit(s, reset ? 300 : 700);
+      scheduleFit(s, reset ? 180 : 260);
     }
   }, [model, expanded, mode, graphKey]);
 
@@ -397,14 +380,11 @@ export function GraphCanvas({
     if (st.current) st.current.dirty = true;
   }, [selectedId]);
 
-  const selectedNode = selectedId ? model.nodes.get(selectedId) : undefined;
-
   const wrap: React.CSSProperties = { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, background: THEME.canvas };
 
   return (
     <div ref={wrapRef} style={wrap}>
       <canvas ref={canvasRef} style={{ display: 'block', cursor: 'grab', touchAction: 'none' }} />
-      {selectedNode && <NodePopup node={selectedNode} model={model} innerRef={popupRef} />}
     </div>
   );
 }

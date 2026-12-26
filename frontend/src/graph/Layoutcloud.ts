@@ -1,10 +1,10 @@
+import { packSiblings } from 'd3';
 import type { Cloud, Model, Point } from '../types';
 import type { Metrics } from './metrics';
 
-const GAP = 8; // зазор между соседними облаками
-const LEAF_PAD = 4; // запас вокруг точки
+const GAP = 5; // зазор между соседними облаками
+const LEAF_PAD = 3; // запас вокруг точки
 const LEAF_GAP = 1; // зазор между точками внутри облака
-const CLUSTER_GAP = 28; // зазор между облаками связанных доменов
 const SUNFLOWER_MIN = 9; // столько и больше одинаковых точек укладываем «подсолнухом»
 const SECTOR_MAX = 24; // до стольких разнородных детей раздаём секторы, больше: «подсолнух»
 const GOLDEN = Math.PI * (3 - Math.sqrt(5));
@@ -27,6 +27,7 @@ interface Item {
 
 interface Built {
   R: number;
+  cloud?: { x: number; y: number; r: number };
   /** Позиции всех потомков относительно центра узла */
   rel: Map<string, Point>;
 }
@@ -59,14 +60,10 @@ function rayClear(hub: Shape, angle: number, item: Shape, pad: number): number {
   const s = Math.sin(angle);
   const ok = (rho: number) => clearance(hub, 0, 0, item, c * rho, s * rho) >= pad;
 
+  const radius = (s: Shape) => s.kind === 'c' ? s.r : Math.hypot(s.hw, s.hh);
   let lo = 0;
-  let hi = 0;
-  for (let k = 0; k < 120; k++) {
-    if (ok(hi)) break;
-    lo = hi;
-    hi += 8;
-  }
-  for (let k = 0; k < 14; k++) {
+  let hi = radius(hub) + radius(item) + pad;
+  for (let k = 0; k < 12; k++) {
     const mid = (lo + hi) / 2;
     if (ok(mid)) hi = mid;
     else lo = mid;
@@ -104,8 +101,8 @@ function placeAround(items: Item[], hub: Metrics): Map<string, Point> {
     });
   } else {
     const unit = Math.max(8, items.reduce((m, it) => Math.min(m, it.R), Infinity));
-    const s = unit * 0.72;
-    const rho0 = (hub.pill ? hub.h / 2 : hub.r) + unit * 0.7;
+    const s = unit * 0.52;
+    const rho0 = (hub.pill ? hub.h / 2 : hub.r) + unit * 0.5;
     items.forEach((it, i) => {
       th[i] = i * GOLDEN;
       rho[i] = Math.max(Math.sqrt(rho0 * rho0 + s * s * i), rayClear(hs, th[i], it.shape, padOf(it)));
@@ -120,7 +117,7 @@ function placeAround(items: Item[], hub: Metrics): Map<string, Point> {
   };
   for (let i = 0; i < n; i++) upd(i);
 
-  for (let pass = 0; pass < 200; pass++) {
+  for (let pass = 0; pass < 64; pass++) {
     let moved = false;
     for (let i = 0; i < n; i++) {
       for (let j = i + 1; j < n; j++) {
@@ -149,10 +146,8 @@ function placeAround(items: Item[], hub: Metrics): Map<string, Point> {
 }
 
 /**
- * «Облака»: у каждого узла с раскрытыми детьми дети собираются в облако вокруг него.
- * Облако получает радиус по числу и размеру потомков, поэтому соседние облака (группы,
- * ветки) не пересекаются. Основной домен окружён облаками своих групп, связанные домены
- * получают свои облака правее.
+ * Внутри ветки дочерние облака собираются вокруг родителя
+ * Для нескольких доменов облака групп упаковываются с внешней стороны корней
  */
 export function layoutCloud(
   model: Model,
@@ -160,6 +155,7 @@ export function layoutCloud(
   metrics: Map<string, Metrics>
 ): { pos: Map<string, Point>; clouds: Cloud[] } {
   const built = new Map<string, Built>();
+  const directions = new Map(model.roots.length > 1 ? model.roots.map((root, i) => [root, i % 2 === 0 ? -1 : 1]) : []);
 
   /** Сколько всего узлов в поддереве по данным модели, независимо от того, что сейчас раскрыто */
   const descMemo = new Map<string, number>();
@@ -201,8 +197,21 @@ export function layoutCloud(
     const rel = new Map<string, Point>();
     let R = hub.pill ? Math.hypot(hub.w / 2, hub.h / 2) + 8 : hub.r + 10;
 
+    let cloud: Built['cloud'];
     if (items.length > 0) {
-      const spots = placeAround(items, hub);
+      const direction = directions.get(id);
+      let spots: Map<string, Point>;
+      if (direction !== undefined) {
+        // Собираем облака групп вокруг общего центра с внешней стороны домена
+        const packed = packSiblings(items.map((item) => ({ id: item.id, r: item.R + 7 })));
+        const r = Math.max(...packed.map((item) => Math.hypot(item.x, item.y) + item.r)) + 6;
+        const x = direction * (hub.w / 2 + r + 14);
+        cloud = { x, y: 0, r };
+        spots = new Map(packed.map((item) => [item.id, { x: x + item.x, y: item.y }]));
+      } else {
+        spots = placeAround(items, hub);
+      }
+
       for (const it of items) {
         const p = spots.get(it.id)!;
         rel.set(it.id, p);
@@ -212,28 +221,22 @@ export function layoutCloud(
       }
     }
 
-    const b: Built = { R, rel };
+    const b: Built = { R, rel, cloud };
     built.set(id, b);
     return b;
   };
 
   const pos = new Map<string, Point>();
   const clouds: Cloud[] = [];
-  let right = 0;
-  let first = true;
-
   for (const root of model.roots) {
     const b = build(root);
-    const cx = first ? 0 : right + CLUSTER_GAP + b.R;
-    pos.set(root, { x: cx, y: 0 });
-    b.rel.forEach((p, id) => pos.set(id, { x: cx + p.x, y: p.y }));
-    right = cx + b.R;
-    first = false;
+    pos.set(root, { x: 0, y: 0 });
+    b.rel.forEach((p, id) => pos.set(id, p));
   }
 
   built.forEach((b, id) => {
     const p = pos.get(id);
-    if (p) clouds.push({ id, x: p.x, y: p.y, r: b.R, n: b.rel.size });
+    if (p && b.rel.size) clouds.push({ id, x: p.x + (b.cloud?.x ?? 0), y: p.y + (b.cloud?.y ?? 0), r: b.cloud?.r ?? b.R, n: b.rel.size });
   });
   clouds.sort((a, b) => b.r - a.r);
 

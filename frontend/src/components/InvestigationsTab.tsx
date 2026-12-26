@@ -27,10 +27,8 @@ export function InvestigationsTab({ status, onStart, onDemo }: Props) {
 
   return (
     <div style={{ fontFamily: FONT, fontSize: 13, color: THEME.text }}>
-      <div style={{ margin: '12px 12px 10px', padding: 12, borderRadius: 12, border: `1px solid ${THEME.border}`, background: 'linear-gradient(145deg, rgba(255,154,100,0.12), rgba(28,34,43,0.9))' }}>
-        <div style={{ color: THEME.accent, fontSize: 11, letterSpacing: '0.1em', textTransform: 'uppercase' }}>Новое дело</div>
-        <div style={{ marginTop: 5, color: THEME.muted, fontSize: 11.5, lineHeight: 1.45 }}>Собери отдельное расследование для домена и сохрани его в базе</div>
-        <div style={{ display: 'flex', gap: 7, marginTop: 10 }}>
+      <div style={{ margin: '12px', padding: 10, borderRadius: 8, border: `1px solid ${THEME.border}`, background: THEME.raised }}>
+        <div style={{ display: 'flex', gap: 7 }}>
           <input
             value={domain}
             onChange={(event) => setDomain(event.target.value)}

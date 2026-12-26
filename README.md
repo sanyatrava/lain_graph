@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/lain-banner.svg" alt="LAIN - расследования и визуализация инфраструктуры" width="100%">
+<img src="./docs/assets/lain-banner.svg" alt="LAIN - расследования и визуализация инфраструктуры" width="100%">
 
 **Локальная OSINT-панель для расследования доменов и поиска связей в их инфраструктуре**
 

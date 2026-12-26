@@ -8,6 +8,7 @@ import { FONT, THEME } from '../theme';
 import { Icon } from './Icon';
 
 interface Props {
+  visible: boolean;
   currentId?: number;
   onNew: () => void;
   onOpen: (item: SavedCase, evidence?: string) => Promise<boolean>;
@@ -38,7 +39,7 @@ function date(iso?: string): string {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString('ru-RU');
 }
 
-export function CaseBoard({ currentId, onNew, onOpen }: Props) {
+export function CaseBoard({ visible, currentId, onNew, onOpen }: Props) {
   const [raw, setRaw] = useState<RawGraph | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -49,6 +50,9 @@ export function CaseBoard({ currentId, onNew, onOpen }: Props) {
   const [opening, setOpening] = useState(false);
   const [width, setWidth] = useState(900);
   const viewport = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ x: number; y: number; panX: number; panY: number; moved: boolean } | null>(null);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [zoom, setZoom] = useState(1);
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -106,8 +110,34 @@ export function CaseBoard({ currentId, onNew, onOpen }: Props) {
     finally { setOpening(false); }
   };
 
+  const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    const target = event.target as Element | null;
+    if (target?.closest('button, input, summary, details')) return;
+    const el = viewport.current;
+    if (!el) return;
+    drag.current = { x: event.clientX, y: event.clientY, panX: pan.x, panY: pan.y, moved: false };
+    el.setPointerCapture(event.pointerId);
+  };
+  const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const start = drag.current;
+    if (!start) return;
+    const dx = event.clientX - start.x;
+    const dy = event.clientY - start.y;
+    if (Math.hypot(dx, dy) > 4) start.moved = true;
+    if (start.moved) setPan({ x: start.panX + dx, y: start.panY + dy });
+  };
+  const onPointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
+    viewport.current?.releasePointerCapture(event.pointerId);
+    window.setTimeout(() => { drag.current = null; }, 0);
+  };
+  const onWheel = (event: React.WheelEvent<HTMLDivElement>) => {
+    if (!event.ctrlKey && Math.abs(event.deltaY) < Math.abs(event.deltaX)) return;
+    event.preventDefault();
+    setZoom((value) => Math.max(0.72, Math.min(1.35, value * Math.exp(-event.deltaY * 0.001))));
+  };
+
   return (
-    <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', background: THEME.bg, color: THEME.text, fontFamily: FONT, zIndex: 10 }}>
+    <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', background: THEME.bg, color: THEME.text, fontFamily: FONT, zIndex: 10, opacity: visible ? 1 : 0, transform: visible ? 'translateY(0) scale(1)' : 'translateY(12px) scale(0.985)', transition: 'opacity 0.28s ease, transform 0.28s ease', pointerEvents: visible ? 'auto' : 'none' }}>
       <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', padding: '16px 22px', gap: 12, borderBottom: `1px solid ${THEME.border}`, background: THEME.panel }}>
         <div style={{ flex: '1 1 200px' }}>
           <div style={{ fontSize: 17, fontWeight: 700 }}>Доска дел</div>
@@ -125,12 +155,12 @@ export function CaseBoard({ currentId, onNew, onOpen }: Props) {
 
       {error && <div role="alert" style={{ padding: '10px 22px', color: THEME.thread, fontSize: 12 }}>{error}</div>}
       <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
-        <div ref={viewport} style={{ flex: 1, minWidth: 0, overflow: 'auto', backgroundImage: 'radial-gradient(#29333c 0.8px, transparent 0.8px)', backgroundSize: '22px 22px' }}>
+        <div ref={viewport} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onWheel={onWheel} style={{ flex: 1, minWidth: 0, overflow: 'hidden', cursor: 'grab', userSelect: 'none', backgroundImage: 'radial-gradient(#29333c 0.8px, transparent 0.8px)', backgroundSize: '22px 22px' }}>
           <div style={{ position: 'sticky', top: 0, zIndex: 4, padding: '9px 16px', color: THEME.muted, background: '#0b0f13e8', fontSize: 11, borderBottom: `1px solid ${THEME.border}` }}>
             <span style={{ color: THEME.thread }}>●--------●</span> Общая сущность / выбери карточку или нить
           </div>
           {!loading && !error && !shown.length && <div style={{ padding: 32, color: THEME.muted, fontSize: 13 }}>{found ? 'Нет совпадений по фильтру' : 'Нет сохранённых дел'}</div>}
-          <div style={{ position: 'relative', width: boardW, height: boardH }}>
+          <div style={{ position: 'relative', width: '100%', height: '100%', minWidth: boardW, minHeight: boardH }}><div style={{ position: 'absolute', left: pan.x, top: pan.y, width: boardW, height: boardH, transform: 'scale(' + zoom + ')', transformOrigin: '0 0' }}>
             <svg width={boardW} height={boardH} style={{ position: 'absolute', inset: 0, overflow: 'visible' }} aria-label="Связи между делами">
               {connections.map((c) => {
                 const a = positions.get(c.a);
@@ -176,7 +206,7 @@ export function CaseBoard({ currentId, onNew, onOpen }: Props) {
               const st = STATUS[c.status] ?? { label: c.status || 'неизвестно', color: THEME.muted };
               const linked = counts.get(c.id) ?? 0;
               return (
-                <button key={c.id} aria-pressed={active} onClick={() => { setSelected(active && pair === null ? null : c.id); setPair(null); }}
+                <button key={c.id} aria-pressed={active} onClick={() => { if (drag.current?.moved) return; setSelected(active && pair === null ? null : c.id); setPair(null); }}
                   onDoubleClick={() => { if (!opening && c.entities !== 0) void open(c); }}
                   title={c.domain}
                   style={{ position: 'absolute', left: p.x, top: p.y, width: CARD_W, height: CARD_H, padding: '14px 13px 10px', textAlign: 'left', fontFamily: FONT, background: active ? '#21181d' : '#131a21', color: THEME.text, border: `1px solid ${active || related ? THEME.thread : THEME.border}`, borderRadius: 3, boxShadow: active ? '0 0 20px #f05b6425' : '0 6px 12px #0005', cursor: 'pointer', opacity: selected === null || active || related ? 1 : 0.7 }}>
@@ -191,6 +221,7 @@ export function CaseBoard({ currentId, onNew, onOpen }: Props) {
                 </button>
               );
             })}
+          </div>
           </div>
         </div>
 

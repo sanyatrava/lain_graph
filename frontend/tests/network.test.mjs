@@ -1,6 +1,7 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'vite';
+import { denseFixture } from './structure-fixture.mjs';
 
 const server = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false }, appType: 'custom' });
 after(() => server.close());
@@ -8,6 +9,7 @@ after(() => server.close());
 const { addOwnershipNodes, correlate, orderCases } = await server.ssrLoadModule('/src/graph/connections.ts');
 const { buildModel, defaultExpanded, allExpandable, visibleKids } = await server.ssrLoadModule('/src/graph/model.ts');
 const { computeLayout } = await server.ssrLoadModule('/src/graph/layout.ts');
+const { Scene } = await server.ssrLoadModule('/src/graph/scene.ts');
 const { mergeGraph } = await server.ssrLoadModule('/src/graph/mergeGraph.ts');
 const { normalizeGraphPayload } = await server.ssrLoadModule('/src/api.ts');
 
@@ -127,4 +129,59 @@ test('Нормализация ответа API сохраняет метада�
   assert.deepEqual(raw.nodes[0].caseIds, [1, 2]);
   assert.deepEqual(raw.links[0].caseIds, [1]);
   assert.equal(raw.meta.cases[0].entities, 7);
+});
+
+test('Ветки двух доменов направлены наружу, общие улики центрированы', () => {
+  const model = buildModel(denseFixture(), 'alpha.example');
+  const layout = computeLayout(model, allExpandable(model), 'tree', new Map());
+  const [left, right] = model.roots.map((id) => layout.pos.get(id));
+  assert.equal(left.y, right.y);
+  assert.ok(left.x < 0 && right.x > 0);
+  for (const e of model.structure) {
+    const a = layout.pos.get(e.from), b = layout.pos.get(e.to);
+    if (!a || !b) continue;
+    const sign = model.nodes.get(e.from).cluster === model.roots[0] ? -1 : 1;
+    assert.ok((b.x - a.x) * sign > 0, e.to);
+  }
+  const cards = [...model.shared.keys()].map((id) => layout.pos.get(id));
+  assert.ok(cards.every((p) => Math.abs(p.x) < 1));
+  assert.ok(Math.abs(cards.reduce((sum, p) => sum + p.y, 0) / cards.length - left.y) < 1);
+});
+
+test('Физика сохраняет структуру и центральную полосу при раскрытии и смене режима', () => {
+  const model = buildModel(denseFixture(), 'alpha.example');
+  const scene = new Scene();
+  const metrics = new Map();
+  let time = 0;
+  try {
+    for (const [mode, expanded] of [
+      ['tree', defaultExpanded(model)],
+      ['tree', allExpandable(model)],
+      ['cloud', allExpandable(model)],
+      ['cloud', defaultExpanded(model)],
+      ['tree', new Set()],
+    ]) {
+      const layout = computeLayout(model, expanded, mode, metrics);
+      scene.retarget(model, layout, mode === 'cloud');
+      for (let i = 0; i < 260; i++) scene.step(time += 17);
+      assert.equal(scene.nodes.size, layout.visible.size);
+      const cards = [...model.shared.keys()].map((id) => scene.nodes.get(id));
+      const cardLeft = Math.min(...cards.map((n) => n.x - metrics.get(n.id).w / 2));
+      const cardRight = Math.max(...cards.map((n) => n.x + metrics.get(n.id).w / 2));
+      for (const [id, point] of layout.pos) {
+        const n = scene.nodes.get(id);
+        const m = metrics.get(id);
+        assert.ok(Number.isFinite(n.x) && Number.isFinite(n.y), id);
+        assert.ok(Math.hypot(n.x - point.x, n.y - point.y) < 6, 'Узел ушёл из своей ветки: ' + id);
+        if (model.shared.has(id)) continue;
+        const left = model.nodes.get(id).cluster === model.roots[0];
+        assert.ok(left ? n.x + m.w / 2 < cardLeft : n.x - m.w / 2 > cardRight, id);
+      }
+      for (const c of layout.clouds) {
+        assert.ok(c.x + c.r < cardLeft || c.x - c.r > cardRight);
+      }
+    }
+  } finally {
+    scene.clear();
+  }
 });

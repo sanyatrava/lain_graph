@@ -93,8 +93,8 @@ function tracePath(
 ): void {
   ctx.moveTo(ax, ay);
   if (curved) {
-    const my = (ay + by) / 2;
-    ctx.bezierCurveTo(ax, my, bx, my, bx, by);
+    const mx = (ax + bx) / 2;
+    ctx.bezierCurveTo(mx, ay, mx, by, bx, by);
   } else {
     ctx.lineTo(bx, by);
   }
@@ -182,15 +182,18 @@ export function drawScene(ctx: CanvasRenderingContext2D, p: DrawParams): DrawRes
     for (const c of layout.clouds) {
       const hub = rn(c.id);
       if (!hub || hub.a < 0.05) continue;
+      const origin = layout.pos.get(c.id)!;
+      const cx = hub.x + c.x - origin.x;
+      const cy = hub.y + c.y - origin.y;
       const color = colorOf(c.id);
       const isRootCloud = rootSet.has(c.id);
       const strength = Math.min(1, Math.log10(c.n + 1) / 2.4) * (isRootCloud ? 0.45 : 1);
-      const g = ctx.createRadialGradient(hub.x, hub.y, 0, hub.x, hub.y, c.r);
+      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, c.r);
       g.addColorStop(0, rgba(color, 0.05 + 0.14 * strength));
       g.addColorStop(0.65, rgba(color, 0.03 + 0.06 * strength));
       g.addColorStop(1, rgba(color, 0));
       ctx.globalAlpha = hub.a;
-      traceCloud(ctx, hub.x, hub.y, c.r, c.id);
+      traceCloud(ctx, cx, cy, c.r, c.id);
       ctx.fillStyle = g;
       ctx.fill();
       ctx.save();
@@ -213,7 +216,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, p: DrawParams): DrawRes
     if (!a || !b) continue;
     const alpha = Math.min(a.a, b.a);
     if (alpha < 0.03) continue;
-    ctx.strokeStyle = rgba(colorOf(e.to), 0.34 * alpha);
+    ctx.strokeStyle = rgba(colorOf(e.to), 0.49 * alpha);
     ctx.beginPath();
     tracePath(ctx, a.x, a.y, b.x, b.y, curved);
     ctx.stroke();
@@ -221,7 +224,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, p: DrawParams): DrawRes
 
   /* прочие связи: тонко и едва заметно */
   ctx.lineWidth = Math.max(0.6, 0.8 / cam.k);
-  ctx.strokeStyle = 'rgba(160,175,195,0.16)';
+  ctx.strokeStyle = rgba('#a0afc3', cam.k < 0.5 ? 0.055 : 0.12);
   ctx.beginPath();
   for (const e of model.cross) {
     const a = rn(e.from);
@@ -232,7 +235,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, p: DrawParams): DrawRes
   }
   ctx.stroke();
 
-  ctx.strokeStyle = rgba(THEME.thread, 0.32);
+  ctx.strokeStyle = rgba(THEME.thread, cam.k < 0.5 ? 0.10 : 0.20);
   ctx.setLineDash([3 / cam.k, 4 / cam.k]);
   ctx.beginPath();
   for (const e of model.cross) {
@@ -267,10 +270,22 @@ export function drawScene(ctx: CanvasRenderingContext2D, p: DrawParams): DrawRes
     if (!a || !b || a.a < 0.3 || b.a < 0.3) continue;
     const active = selectedId === e.from || selectedId === e.to;
     const alpha = active ? 0.95 : activeThread ? 0.18 : 0.62;
-    const dx = (b.x - a.x) * 0.5;
+    const ma = metrics.get(a.id);
+    const mb = metrics.get(b.id);
+    const side = b.x >= a.x ? 1 : -1;
+    const ax = a.x + side * ((ma?.w ?? 12) / 2 + 3);
+    const bx = b.x - side * ((mb?.w ?? 12) / 2 + 3);
     ctx.beginPath();
-    ctx.moveTo(a.x, a.y);
-    ctx.bezierCurveTo(a.x + dx, a.y, b.x - dx, b.y, b.x, b.y);
+    if ((bx - ax) * side > 0) {
+      // Нити входят в боковые грани карточек, оставляя свободным текст
+      tracePath(ctx, ax, a.y, bx, b.y, true);
+    } else {
+      const vertical = b.y >= a.y ? 1 : -1;
+      const ay = a.y + vertical * ((ma?.h ?? 12) / 2 + 3);
+      const by = b.y - vertical * ((mb?.h ?? 12) / 2 + 3);
+      ctx.moveTo(a.x, ay);
+      ctx.bezierCurveTo(a.x, (ay + by) / 2, b.x, (ay + by) / 2, b.x, by);
+    }
     ctx.strokeStyle = rgba(THEME.thread, alpha * Math.min(a.a, b.a));
     ctx.lineWidth = (active ? 2.4 : 1.45) / cam.k;
     ctx.stroke();
@@ -492,14 +507,35 @@ export function drawScene(ctx: CanvasRenderingContext2D, p: DrawParams): DrawRes
       ctx.textAlign = 'left';
       ctx.fillText(m.text, rect.x + 3, rect.y + 1);
     }
+    // Названия раскрытых групп остаются видимыми даже если текст внутри пилюли мелкий
+    ctx.font = `600 10px ${FONT}`;
+    for (const [id, r] of scene.nodes) {
+      const n = model.nodes.get(id);
+      const m = metrics.get(id);
+      if (n?.kind !== 'group' || !m || r.a < 0.5 || cam.k * m.fs >= 6) continue;
+      const sx = r.x * cam.k + cam.x;
+      const sy = r.y * cam.k + cam.y;
+      if (sx < -120 || sx > w + 120 || sy < -20 || sy > h + 20) continue;
+      const text = m.text;
+      const tw = textWidth(text, 10, 600);
+      const rect = { x: sx - tw / 2 - 3, y: sy + m.h * cam.k / 2 + 3, w: tw + 6, h: 13 };
+      if (overlaps(rect, placed)) continue;
+      placed.push(rect);
+      ctx.fillStyle = 'rgba(14,17,21,0.90)';
+      ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+      ctx.fillStyle = rgba(colorOf(id), 0.9);
+      ctx.textAlign = 'left';
+      ctx.fillText(text, rect.x + 3, rect.y + 1);
+    }
     ctx.font = `11px ${FONT}`;
   }
 
   if (cam.k >= 0.3) {
-    let budget = 320;
+    let budget = cam.k < 0.45 ? 90 : cam.k < 0.75 ? 180 : 320;
     for (const id of layout.labelOrder) {
       if (budget <= 0) break;
       if (drawn.has(id)) continue;
+      if (cam.k < 0.45 && (model.adj.get(id)?.length ?? 0) < 2) continue;
       labelFor(id, false);
       budget--;
     }
