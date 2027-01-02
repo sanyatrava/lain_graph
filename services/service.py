@@ -22,7 +22,7 @@ async def _enrich_with_http_probe(
     domain: str,
     subdomain_data: dict[str, Any],
 ) -> dict[str, Any]:
-    """Проверяет доступность valid-поддоменов и проставляет им group: subdomain / redirect / dev"""
+    """Проверяет доступность valid-поддоменов и сохраняет отдельные причины ответа"""
     t_start = time.perf_counter()
 
     if subdomain_data.get("source", {}).get("ok") is False:
@@ -50,46 +50,31 @@ async def _enrich_with_http_probe(
             ips_str = ", ".join(record.get("ips", []))
             status = info.get("status")
 
-            # 1. Редиректы (301, 302, 307, 308) -> группа "redirect"
+            group = info.get("group", "http_error")
             if status == "redirect":
-                target_url = info.get("redirect_to", "")
-                graph.update_node(
-                    sub,
-                    group="redirect",
-                    title=f"Редирект ({info.get('code')}) → {target_url}. IP: {ips_str}",
-                    details={
-                        "http_status": "redirect",
-                        "http_code": info.get("code"),
-                        "redirect_to": target_url,
-                    },
-                )
-
-            # 2. Публичные активные сервисы (200 OK) -> группа "subdomain"
-            elif info.get("access") == "public":
-                page_title = f" — {info['title']}" if info.get("title") else ""
-                graph.update_node(
-                    sub,
-                    group="subdomain",
-                    title=f"Активный сервис ({info.get('code')}){page_title}. IP: {ips_str}",
-                    details={
-                        "http_status": status,
-                        "http_code": info.get("code"),
-                        "page_title": info.get("title"),
-                    },
-                )
-
-            # Закрытые / таймауты / TLS EOF / 401 / 403 -> группа "dev"
+                title = f"Редирект ({info.get('code')}) -> {info.get('redirect_to', '')}. IP: {ips_str}"
+            elif group == "subdomain":
+                page_title = f" - {info['title']}" if info.get("title") else ""
+                title = f"Активный сервис ({info.get('code')}){page_title}. IP: {ips_str}"
+            elif group == "restricted":
+                title = f"Доступ ограничен ({info.get('code')}). IP: {ips_str}"
+            elif group == "tls_error":
+                title = f"Ошибка TLS ({info.get('code')}). IP: {ips_str}"
+            elif group == "unreachable":
+                title = f"Сервис недоступен ({info.get('code')}). IP: {ips_str}"
             else:
-                reason = f"{status} ({info.get('code')})" if info else "closed"
-                graph.update_node(
-                    sub,
-                    group="dev",
-                    title=f"Закрытый контур / для разработчиков [{reason}]. IP: {ips_str}",
-                    details={
-                        "http_status": status,
-                        "http_code": info.get("code"),
-                    },
-                )
+                title = f"HTTP-ошибка ({info.get('code')}). IP: {ips_str}"
+            graph.update_node(
+                sub,
+                group=group,
+                title=title,
+                details={
+                    "http_status": status,
+                    "http_code": info.get("code"),
+                    "redirect_to": info.get("redirect_to"),
+                    "page_title": info.get("title"),
+                },
+            )
 
         return {
             "ok": True,

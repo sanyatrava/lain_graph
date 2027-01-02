@@ -66,6 +66,8 @@ class ApiValidationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(set(paths[API]), {"get", "post"})
         self.assertEqual(set(paths[f"{API}/{{investigation_id}}"]), {"get", "patch", "delete"})
         self.assertIn(f"{API}/network", paths)
+        self.assertIn(f"{API}/reverse-search", paths)
+        self.assertIn(f"{API}/{{investigation_id}}/runs", paths)
         self.assertIn(f"{API}/{{investigation_id}}/sources/{{source}}/retry", paths)
 
 

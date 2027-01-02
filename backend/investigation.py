@@ -1,4 +1,4 @@
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Path, Query, status
 
@@ -9,6 +9,8 @@ from backend.schemas import (
     InvestigationStart,
     InvestigationUpdate,
     RetryResponse,
+    InvestigationRunRead,
+    ReverseSearchResponse,
 )
 from services import investigations
 from services.retry import Source, retry_source as retry_investigation_source
@@ -51,6 +53,19 @@ async def get_all_investigations():
     return await investigations.list_investigations()
 
 
+@router.get(
+    "/reverse-search",
+    response_model=ReverseSearchResponse,
+    summary="Найти дела по организации или email",
+)
+async def reverse_search(
+    kind: Annotated[Literal["org", "email"], Query(description="Тип регистрационной зацепки")],
+    value: Annotated[str, Query(min_length=3, max_length=320, description="Организация или email")],
+):
+    """Ищет все сохранённые дела, в графах которых встречается организация или контакт"""
+    return await investigations.reverse_search(kind, value)
+
+
 # Статичный маршрут /network объявляем раньше /{investigation_id},
 # иначе FastAPI может принять слово network за id расследования
 @router.get(
@@ -82,6 +97,17 @@ async def get_investigation_network(
 async def get_investigation(investigation_id: InvestigationId):
     """Возвращает граф одного дела, его метаданные и последние статусы источников"""
     return await investigations.get_investigation(investigation_id)
+
+
+@router.get(
+    "/{investigation_id}/runs",
+    response_model=list[InvestigationRunRead],
+    responses=NOT_FOUND,
+    summary="Получить историю запусков",
+)
+async def get_investigation_runs(investigation_id: InvestigationId):
+    """Возвращает запуски сбора и статусы источников по каждому запуску"""
+    return await investigations.list_runs(investigation_id)
 
 
 @router.patch(

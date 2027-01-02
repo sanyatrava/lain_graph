@@ -34,6 +34,8 @@ function normalizeCases(value: unknown): SavedCase[] | undefined {
       createdAt: typeof item.created_at === 'string' ? item.created_at : '',
       updatedAt: typeof item.updated_at === 'string' ? item.updated_at : undefined,
       entities: typeof item.entities_count === 'number' ? item.entities_count : undefined,
+      title: typeof item.title === 'string' ? item.title : undefined,
+      notes: typeof item.notes === 'string' ? item.notes : undefined,
     }];
   });
 }

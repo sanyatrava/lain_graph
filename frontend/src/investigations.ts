@@ -1,5 +1,5 @@
 import { normalizeGraphPayload } from './api';
-import type { RawGraph, SavedCase } from './types';
+import type { InvestigationRun, RawGraph, ReverseSearchResult, SavedCase, SourceStatus } from './types';
 
 export type InvestigationItem = SavedCase;
 
@@ -11,6 +11,8 @@ interface BackendInvestigationItem {
   root_entity_id: number;
   root_entity_value: string;
   entities_count?: number;
+  title?: string | null;
+  notes?: string | null;
 }
 
 const API_BASE = '/api/investigations';
@@ -34,7 +36,67 @@ export async function fetchInvestigations(): Promise<InvestigationItem[]> {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     entities: row.entities_count,
+    title: row.title ?? undefined,
+    notes: row.notes ?? undefined,
   }));
+}
+
+export async function updateInvestigation(id: number, changes: { title?: string | null; notes?: string | null }): Promise<InvestigationItem> {
+  const res = await fetch(`${API_BASE}/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(changes),
+  });
+  if (!res.ok) throw new Error(`Ошибка изменения дела (${res.status})`);
+  const row: BackendInvestigationItem = await res.json();
+  return {
+    id: row.id,
+    domain: row.root_entity_value,
+    status: row.status === 'completed' ? 'done' : row.status,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    entities: row.entities_count,
+    title: row.title ?? undefined,
+    notes: row.notes ?? undefined,
+  };
+}
+
+export async function deleteInvestigation(id: number): Promise<void> {
+  const res = await fetch(`${API_BASE}/${id}`, { method: 'DELETE' });
+  if (!res.ok) throw new Error(`Ошибка удаления дела (${res.status})`);
+}
+
+export async function fetchInvestigationRuns(id: number): Promise<InvestigationRun[]> {
+  const res = await fetch(`${API_BASE}/${id}/runs`);
+  if (!res.ok) throw new Error(`Ошибка загрузки истории (${res.status})`);
+  const rows: Array<{ id: number; status: string; started_at: string; finished_at?: string; sources?: Record<string, SourceStatus> }> = await res.json();
+  return rows.map((row) => ({ id: row.id, status: row.status, startedAt: row.started_at, finishedAt: row.finished_at, sources: row.sources ?? {} }));
+}
+
+export async function reverseSearch(kind: 'org' | 'email', value: string): Promise<ReverseSearchResult> {
+  const query = new URLSearchParams({ kind, value });
+  const res = await fetch(`${API_BASE}/reverse-search?${query}`);
+  if (!res.ok) {
+    let message = `Ошибка обратного поиска (${res.status})`;
+    try { const body = await res.json(); if (typeof body.detail === 'string') message = body.detail; } catch { /* ответ без JSON */ }
+    throw new Error(message);
+  }
+  const body = await res.json();
+  return {
+    query: typeof body.query === 'string' ? body.query : value,
+    kind,
+    cases: Array.isArray(body.cases) ? body.cases.map((row: BackendInvestigationItem) => ({
+      id: row.id,
+      domain: row.root_entity_value,
+      status: row.status === 'completed' ? 'done' : row.status,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      entities: row.entities_count,
+      title: row.title ?? undefined,
+      notes: row.notes ?? undefined,
+    })) : [],
+    evidence: Array.isArray(body.evidence) ? body.evidence : [],
+  };
 }
 
 export async function fetchInvestigationGraph(id: number): Promise<RawGraph | null> {

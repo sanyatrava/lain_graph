@@ -289,7 +289,7 @@ export default function App() {
       {/* правое выдвижное меню */}
       <aside aria-hidden={view === 'board'} style={{ ...drawer(rightOpen, RIGHT_W, 'right'), visibility: view === 'board' ? 'hidden' : 'visible' }}>
         <div style={{ width: RIGHT_W, height: '100%' }}>
-          <RightPanel model={model} visible={visible} selectedId={selectedId} onPick={reveal} onRevealConnections={revealConnections} expanded={expanded} onHide={() => setRightOpen(false)} />
+          <RightPanel model={model} visible={visible} selectedId={selectedId} onPick={reveal} onRevealConnections={revealConnections} expanded={expanded} onHide={() => setRightOpen(false)} onOpenCase={(item) => void handleOpenInvestigation(item)} />
         </div>
       </aside>
       <CaseBoard visible={view === 'board'} demoGraph={isDemo ? raw : null} currentId={raw?.meta?.investigationId} onNew={() => { setView('graph'); setLeftOpen(true); }} onOpen={handleOpenInvestigation} />

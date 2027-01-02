@@ -2,8 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { addOwnershipNodes, correlate, evidenceType, orderCases } from '../graph/connections';
 import { cleanLabel } from '../graph/labels';
 import { getGroup } from '../groups';
-import { fetchInvestigationNetwork } from '../investigations';
-import type { RawGraph, SavedCase } from '../types';
+import { deleteInvestigation, fetchInvestigationNetwork, fetchInvestigationRuns, updateInvestigation } from '../investigations';
+import type { InvestigationRun, RawGraph, SavedCase } from '../types';
 import { FONT, THEME } from '../theme';
 import { Icon } from './Icon';
 
@@ -58,6 +58,12 @@ export function CaseBoard({ visible, currentId, demoGraph, onNew, onOpen }: Prop
   const drag = useRef<{ x: number; y: number; panX: number; panY: number; moved: boolean } | null>(null);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [zoom, setZoom] = useState(1);
+  const [editing, setEditing] = useState(false);
+  const [draftTitle, setDraftTitle] = useState('');
+  const [draftNotes, setDraftNotes] = useState('');
+  const [history, setHistory] = useState<InvestigationRun[] | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [actionBusy, setActionBusy] = useState(false);
 
   useEffect(() => {
     if (!visible || activeDemo) return;
@@ -102,6 +108,12 @@ export function CaseBoard({ visible, currentId, demoGraph, onNew, onOpen }: Prop
   const found = query.trim().toLowerCase();
   const shown = cases.filter((c) => !found || c.domain.toLowerCase().includes(found));
   const selectedCase = selected === null ? undefined : byId.get(selected);
+  useEffect(() => {
+    setEditing(false);
+    setHistory(null);
+    setDraftTitle(selectedCase?.title ?? '');
+    setDraftNotes(selectedCase?.notes ?? '');
+  }, [selectedCase?.id, selectedCase?.title, selectedCase?.notes]);
   const related = connections.filter((c) => c.a === selected || c.b === selected);
   const selectedRelations = pair === null ? related : related.filter((c) => c.a === pair || c.b === pair);
   const relatedIds = new Set(related.map((c) => c.a === selected ? c.b : c.a));
@@ -123,6 +135,54 @@ export function CaseBoard({ visible, currentId, demoGraph, onNew, onOpen }: Prop
     setOpening(true);
     try { await onOpen(item, evidence, activeDemo); }
     finally { setOpening(false); }
+  };
+
+  const replaceCase = (next: SavedCase) => {
+    setRaw((previous) => previous?.meta?.cases ? {
+      ...previous,
+      meta: { ...previous.meta, cases: previous.meta.cases.map((item) => item.id === next.id ? next : item) },
+    } : previous);
+  };
+
+  const saveCase = async () => {
+    if (!selectedCase || activeDemo) return;
+    setActionBusy(true);
+    try {
+      const next = await updateInvestigation(selectedCase.id, { title: draftTitle.trim() || null, notes: draftNotes.trim() || null });
+      replaceCase(next);
+      setEditing(false);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Не удалось сохранить дело');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const removeCase = async () => {
+    if (!selectedCase || activeDemo || !window.confirm(`Удалить расследование ${selectedCase.domain}?`)) return;
+    setActionBusy(true);
+    try {
+      await deleteInvestigation(selectedCase.id);
+      setRaw((previous) => previous?.meta?.cases ? { ...previous, meta: { ...previous.meta, cases: previous.meta.cases.filter((item) => item.id !== selectedCase.id) } } : previous);
+      setSelected(null);
+      setHistory(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Не удалось удалить дело');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const loadHistory = async () => {
+    if (!selectedCase || activeDemo) return;
+    setHistoryLoading(true);
+    try {
+      setHistory(await fetchInvestigationRuns(selectedCase.id));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Не удалось загрузить историю');
+    } finally {
+      setHistoryLoading(false);
+    }
   };
 
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -232,7 +292,8 @@ export function CaseBoard({ visible, currentId, demoGraph, onNew, onOpen }: Prop
                     <span style={{ flex: 1 }}>CASE / {c.id.toString().padStart(3, '0')}</span>
                     <span style={{ color: st.color }}>{st.label}</span>
                   </span>
-                  <span style={{ display: 'block', fontWeight: 700, fontSize: 14, marginTop: 10, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.domain}</span>
+                  <span style={{ display: 'block', fontWeight: 700, fontSize: 14, marginTop: 10, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.title || c.domain}</span>
+                  {c.title && <span style={{ display: 'block', marginTop: 2, fontSize: 10, color: THEME.muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.domain}</span>}
                   <span style={{ display: 'block', marginTop: 7, fontSize: 11, color: THEME.muted }}>{date(c.updatedAt ?? c.createdAt)} / {c.entities ?? 0} узлов</span>
                   <span style={{ display: 'block', marginTop: 9, fontSize: 11, color: linked ? THEME.thread : THEME.dim }}>[{linked ? '+' : '-'}] {linked} связанных дел {c.id === activeId && <span style={{ color: THEME.accent }}>/ открыто</span>}</span>
                 </button>
@@ -248,8 +309,30 @@ export function CaseBoard({ visible, currentId, demoGraph, onNew, onOpen }: Prop
           ) : (
             <>
               <div style={{ color: THEME.muted, fontSize: 11 }}>CASE / {selectedCase.id}</div>
-              <h2 style={{ fontSize: 17, margin: '8px 0 14px', overflowWrap: 'anywhere' }}>{selectedCase.domain}</h2>
+              <h2 style={{ fontSize: 17, margin: '8px 0 4px', overflowWrap: 'anywhere' }}>{selectedCase.title || selectedCase.domain}</h2>
+              {selectedCase.title && <div style={{ color: THEME.muted, fontSize: 11, marginBottom: 10 }}>{selectedCase.domain}</div>}
               <button style={{ ...button, width: '100%', color: THEME.accent }} disabled={opening || selectedCase.entities === 0} onClick={() => void open(selectedCase)}>{opening ? 'Открываем' : '[&gt;] Открыть граф'}</button>
+              {!activeDemo && !editing && <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+                <button style={{ ...button, flex: 1 }} onClick={() => setEditing(true)}>[~] Изменить</button>
+                <button style={{ ...button, flex: 1 }} onClick={() => void loadHistory()} disabled={historyLoading}>{historyLoading ? '[...]' : '[i] История'}</button>
+                <button style={{ ...button, color: THEME.thread }} onClick={() => void removeCase()} disabled={actionBusy}>[x]</button>
+              </div>}
+              {!activeDemo && editing && <div style={{ marginTop: 10, display: 'grid', gap: 7 }}>
+                <input value={draftTitle} onChange={(e) => setDraftTitle(e.target.value)} placeholder="Название дела" maxLength={120} style={{ ...button, background: THEME.bg, cursor: 'text' }} />
+                <textarea value={draftNotes} onChange={(e) => setDraftNotes(e.target.value)} placeholder="Заметки" maxLength={4000} rows={4} style={{ ...button, background: THEME.bg, cursor: 'text', resize: 'vertical' }} />
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button style={{ ...button, color: THEME.accent, flex: 1 }} onClick={() => void saveCase()} disabled={actionBusy}>{actionBusy ? '[...]' : '[+] Сохранить'}</button>
+                  <button style={{ ...button, flex: 1 }} onClick={() => setEditing(false)}>[x] Отмена</button>
+                </div>
+              </div>}
+              {history && !activeDemo && <div style={{ marginTop: 12, borderTop: `1px solid ${THEME.border}`, paddingTop: 10 }}>
+                <div style={{ color: THEME.thread, fontSize: 11 }}>ИСТОРИЯ ЗАПУСКОВ / {history.length}</div>
+                {history.length === 0 && <div style={{ color: THEME.muted, fontSize: 11, marginTop: 6 }}>Запусков пока нет</div>}
+                {history.slice(0, 8).map((run) => <div key={run.id} style={{ padding: '7px 0', borderBottom: `1px solid ${THEME.border}`, fontSize: 11 }}>
+                  <div><span style={{ color: run.status === 'finished' ? '#67d6a0' : THEME.thread }}>RUN / {run.id}</span> <span style={{ color: THEME.muted }}>{date(run.startedAt)}</span></div>
+                  <div style={{ color: THEME.muted, marginTop: 3 }}>{Object.entries(run.sources).map(([source, status]) => `${source}:${status.ok ? 'ok' : 'error'}`).join(' / ')}</div>
+                </div>)}
+              </div>}
               <div style={{ color: THEME.thread, marginTop: 22, fontSize: 12 }}>СВЯЗАННЫЕ ДЕЛА / {related.length}</div>
               {!related.length && <p style={{ color: THEME.muted, fontSize: 12 }}>Общих сущностей пока не найдено</p>}
               {pair !== null && <button style={{ ...button, marginTop: 8 }} onClick={() => setPair(null)}>[x] Все связи дела</button>}

@@ -89,3 +89,37 @@ class DiscoveryRunRepository:
             }
 
         return max((row["run_id"] for row in rows), default=None), sources
+
+    async def list_runs(self, investigation_id: int) -> list[dict[str, Any]]:
+        """Возвращает историю запусков вместе со статусами всех источников"""
+        stmt = (
+            select(
+                DiscoveryRun.id,
+                DiscoveryRun.status,
+                DiscoveryRun.started_at,
+                DiscoveryRun.finished_at,
+                SourceResult.source,
+                SourceResult.status.label("source_status"),
+                SourceResult.duration_ms,
+                SourceResult.error_msg,
+            )
+            .outerjoin(SourceResult, SourceResult.discovery_run_id == DiscoveryRun.id)
+            .where(DiscoveryRun.investigation_id == investigation_id)
+            .order_by(DiscoveryRun.id.desc(), SourceResult.id)
+        )
+        grouped: dict[int, dict[str, Any]] = {}
+        for row in (await self.session.execute(stmt)).mappings():
+            item = grouped.setdefault(row["id"], {
+                "id": row["id"],
+                "status": row["status"],
+                "started_at": row["started_at"],
+                "finished_at": row["finished_at"],
+                "sources": {},
+            })
+            if row["source"]:
+                item["sources"][row["source"]] = {
+                    "ok": row["source_status"] == "success",
+                    "message": row["error_msg"] or None,
+                    "ms": row["duration_ms"],
+                }
+        return list(grouped.values())

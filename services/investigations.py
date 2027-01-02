@@ -1,3 +1,4 @@
+import re
 from typing import Any
 
 from services.errors import InvestigationNotFound
@@ -42,6 +43,46 @@ async def start_investigation(domain: str) -> dict[str, Any]:
 async def list_investigations() -> list[dict[str, Any]]:
     async with UnitOfWork() as uow:
         return await uow.investigation.get_all()
+
+
+async def list_runs(investigation_id: int) -> list[dict[str, Any]]:
+    async with UnitOfWork() as uow:
+        await require_investigation(uow, investigation_id)
+        return await uow.discovery.list_runs(investigation_id)
+
+
+def _ownership_values(node: dict[str, Any], kind: str) -> set[str]:
+    if node.get("group") not in {"asn", "prefix"}:
+        return set()
+    details = node.get("details") or {}
+    values: set[str] = set()
+    for key, raw in details.items():
+        key_text = str(key)
+        text = str(raw)
+        if kind == "org" and re.search(r"организац|organization|owner|org[-_ ]?id", key_text, re.I):
+            text = re.sub(r"^[A-Z0-9_-]+ - ", "", text, flags=re.I).strip()
+            if text and not re.fullmatch(r"(?:n/a|unknown|не определ[её]н|AS\d+)", text, re.I):
+                values.add(re.sub(r"\s+", " ", text).casefold())
+        if kind == "email" and re.search(r"email|e-mail|почт|контакт", key_text, re.I):
+            values.update(match.casefold() for match in re.findall(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", text))
+    return values
+
+
+async def reverse_search(kind: str, value: str) -> dict[str, Any]:
+    query = re.sub(r"\s+", " ", value.strip()).casefold()
+    async with UnitOfWork() as uow:
+        investigations = await uow.investigation.get_all()
+        graph = await uow.investigation.get_graph()
+
+    matching_nodes = [node for node in graph["nodes"] if query in _ownership_values(node, kind)]
+    matching_ids = {case_id for node in matching_nodes for case_id in node.get("case_ids", [])}
+    cases = [item for item in investigations if item["id"] in matching_ids]
+    return {
+        "query": value.strip(),
+        "kind": kind,
+        "cases": cases,
+        "evidence": matching_nodes,
+    }
 
 
 async def get_investigation(investigation_id: int) -> dict[str, Any]:

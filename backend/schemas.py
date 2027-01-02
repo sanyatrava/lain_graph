@@ -132,5 +132,20 @@ class RetryResponse(BaseModel):
     probe: SourceStatus | None = None
 
 
+class InvestigationRunRead(BaseModel):
+    id: int
+    status: str
+    started_at: datetime
+    finished_at: datetime | None = None
+    sources: dict[str, SourceStatus] = Field(default_factory=dict)
+
+
+class ReverseSearchResponse(BaseModel):
+    query: str
+    kind: str
+    cases: list[InvestigationRead] = Field(default_factory=list)
+    evidence: list[GraphNode] = Field(default_factory=list)
+
+
 class ErrorResponse(BaseModel):
     detail: str

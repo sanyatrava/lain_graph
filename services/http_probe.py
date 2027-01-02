@@ -1,16 +1,20 @@
 import asyncio
+import ipaddress
+import socket
 import ssl
 from typing import Any
+from urllib.parse import urljoin
+from urllib.parse import urlparse
 
 import httpx
 from bs4 import BeautifulSoup
 
+MAX_RESPONSE_BYTES = 1_000_000
+REQUEST_TIMEOUT = 5.0
 
-from urllib.parse import urlparse
 
-
-def _normalize_host(host: str) -> str:
-    return host.lower().removeprefix("www.")
+def _normalize_host(host: str | None) -> str:
+    return (host or "").lower().removeprefix("www.")
 
 
 def _extract_title(html: str) -> str | None:
@@ -22,140 +26,97 @@ def _extract_title(html: str) -> str | None:
     return None
 
 
-async def _check_single_url(
-    url: str,
-    domain: str,
-    session: httpx.AsyncClient,
-    sem: asyncio.Semaphore,
-) -> dict[str, Any]:
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-    }
+def _is_public_address(value: str) -> bool:
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    return address.is_global and not address.is_multicast
+
+
+async def _public_dns_addresses(host: str) -> list[str]:
+    """Проверяет DNS до HTTP-запроса и отбрасывает loopback/private/link-local адреса"""
+    try:
+        rows = await asyncio.to_thread(socket.getaddrinfo, host, 443, type=socket.SOCK_STREAM)
+    except OSError:
+        return []
+    addresses = sorted({row[4][0] for row in rows if row[4]})
+    return [address for address in addresses if _is_public_address(address)]
+
+
+async def _read_limited(response: httpx.Response) -> str:
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in response.aiter_bytes():
+        remaining = MAX_RESPONSE_BYTES - size
+        if remaining <= 0:
+            break
+        chunks.append(chunk[:remaining])
+        size += len(chunks[-1])
+        if size >= MAX_RESPONSE_BYTES:
+            break
+    return b"".join(chunks).decode(response.encoding or "utf-8", errors="replace")
+
+
+async def _check_single_url(url: str, domain: str, session: httpx.AsyncClient, sem: asyncio.Semaphore) -> dict[str, Any]:
+    headers = {"User-Agent": "Nodin/0.9 security-research"}
     async with sem:
         try:
-            resp = await session.get(url, headers=headers, timeout=5.0)
-            code = resp.status_code
-            final_url = str(resp.url)
-            final_host = _normalize_host(resp.url.host)
-            orig_host = _normalize_host(domain)
+            parsed = urlparse(url)
+            addresses = await _public_dns_addresses(parsed.hostname or domain)
+            if not addresses:
+                return {"domain": domain, "access": "internal", "group": "unreachable", "status": "blocked_address", "code": "PrivateOrUnresolvedAddress"}
 
-            had_redirects = len(resp.history) > 0
-            first_redirect_code = resp.history[0].status_code if had_redirects else code
+            async with session.stream("GET", url, headers=headers, timeout=REQUEST_TIMEOUT) as resp:
+                code = resp.status_code
+                final_url = str(resp.url)
+                final_host = _normalize_host(resp.url.host)
+                orig_host = _normalize_host(domain)
 
-            if had_redirects and final_host != orig_host:
-                return {
-                    "domain": domain,
-                    "access": "public",
-                    "status": "redirect",
-                    "code": first_redirect_code,
-                    "redirect_to": final_url,
-                }
+                if 300 <= code < 400:
+                    target = urljoin(url, resp.headers.get("location", ""))
+                    target_host = _normalize_host(urlparse(target).hostname)
+                    return {"domain": domain, "access": "public" if target_host == orig_host else "internal", "group": "redirect", "status": "redirect", "code": code, "redirect_to": target}
 
-            # Если остались на том же домене 
-            if code in (401, 403):
-                return {
-                    "domain": domain,
-                    "access": "internal",
-                    "status": "restricted",
-                    "code": code,
-                    "title": _extract_title(resp.text),
-                }
+                if code in (401, 403):
+                    return {"domain": domain, "access": "internal", "group": "restricted", "status": "restricted", "code": code}
 
-            if 200 <= code < 300:
-                return {
-                    "domain": domain,
-                    "access": "public",
-                    "status": "active",
-                    "code": code,
-                    "final_url": final_url if had_redirects else None,
-                    "title": _extract_title(resp.text),
-                }
+                if 200 <= code < 300:
+                    body = await _read_limited(resp)
+                    return {"domain": domain, "access": "public", "group": "subdomain", "status": "active", "code": code, "final_url": final_url if final_host != orig_host else None, "title": _extract_title(body)}
 
-            return {
-                "domain": domain,
-                "access": "internal",
-                "status": "http_error",
-                "code": code,
-            }
-
-        except httpx.TooManyRedirects:
-            return {
-                "domain": domain,
-                "access": "internal",
-                "status": "http_error",
-                "code": "TooManyRedirects",
-            }
-
+                return {"domain": domain, "access": "internal", "group": "http_error", "status": "http_error", "code": code}
 
         except (httpx.ConnectTimeout, httpx.ReadTimeout):
-            # Сервер принял TCP или висит за корпоративным файрволом
-            return {
-                "domain": domain,
-                "access": "internal",
-                "status": "timeout",
-                "code": "Timeout",
-            }
-
-        except httpx.ConnectError as e:
-            err_text = str(e)
-            if "SSL" in err_text or "EOF" in err_text or isinstance(e.__cause__, ssl.SSLError):
-                # Разрыв TLS / mTLS / блокировка по SNI
-                return {
-                    "domain": domain,
-                    "access": "internal",
-                    "status": "tls_rejected",
-                    "code": "SSLError",
-                }
-            return {
-                "domain": domain,
-                "access": "internal",
-                "status": "unreachable",
-                "code": "ConnectError",
-            }
-
-        except httpx.HTTPError as e:
-            return {
-                "domain": domain,
-                "access": "internal",
-                "status": "http_error",
-                "code": type(e).__name__,
-            }
+            return {"domain": domain, "access": "internal", "group": "unreachable", "status": "timeout", "code": "Timeout"}
+        except httpx.ConnectError as exc:
+            text = str(exc)
+            if "SSL" in text or "EOF" in text or isinstance(exc.__cause__, ssl.SSLError):
+                return {"domain": domain, "access": "internal", "group": "tls_error", "status": "tls_rejected", "code": "SSLError"}
+            return {"domain": domain, "access": "internal", "group": "unreachable", "status": "unreachable", "code": "ConnectError"}
+        except httpx.HTTPError as exc:
+            return {"domain": domain, "access": "internal", "group": "http_error", "status": "http_error", "code": type(exc).__name__}
 
 
 async def probe_subdomains(domains: list[str], concurrency: int = 40) -> dict[str, dict[str, Any]]:
-    """
-    Проверяет доступность поддоменов по HTTPS (с фоллбэком на HTTP).
-    Возвращает словарь {domain: {"access": "public" | "internal", ...}}.
-    """
+    """Проверяет HTTPS без перехода по редиректам и использует HTTP только как fallback"""
     if not domains:
         return {}
 
     sem = asyncio.Semaphore(concurrency)
     results_map: dict[str, dict[str, Any]] = {}
+    async with httpx.AsyncClient(follow_redirects=False, verify=True) as session:
+        https_res = await asyncio.gather(*[_check_single_url(f"https://{domain}", domain, session, sem) for domain in domains])
+        need_http: list[str] = []
+        for result in https_res:
+            results_map[result["domain"]] = result
+            if result["status"] in {"unreachable", "timeout", "tls_rejected"}:
+                need_http.append(result["domain"])
 
-    async with httpx.AsyncClient(follow_redirects=True, max_redirects=5, verify=False) as session:
-        # 1. Проверяем все по HTTPS
-        https_tasks = [_check_single_url(f"https://{d}", d, session, sem) for d in domains]
-        https_res = await asyncio.gather(*https_tasks, return_exceptions=True)
-
-        need_http = []
-        for res in https_res:
-            if isinstance(res, BaseException):
-                raise res
-            dom = res["domain"]
-            results_map[dom] = res
-            # Если HTTPS не ответил, то пробуем обычный HTTP
-            if res["status"] in ("unreachable", "timeout"):
-                need_http.append(dom)
-
-        # 2. Фоллбэк на HTTP для тех, кто не ответил по HTTPS
         if need_http:
-            http_tasks = [_check_single_url(f"http://{d}", d, session, sem) for d in need_http]
-            http_res = await asyncio.gather(*http_tasks, return_exceptions=True)
-            for res in http_res:
-                if isinstance(res, BaseException):
-                    raise res
-                if res["access"] == "public":
-                    results_map[res["domain"]] = res
+            http_res = await asyncio.gather(*[_check_single_url(f"http://{domain}", domain, session, sem) for domain in need_http])
+            for result in http_res:
+                if result["access"] == "public" or results_map[result["domain"]]["status"] == "tls_rejected":
+                    results_map[result["domain"]] = result
 
     return results_map

@@ -1,10 +1,12 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { getGroup } from '../groups';
 import { cleanLabel, mxPriority } from '../graph/labels';
 import { evidenceType } from '../graph/connections';
 import { ancestors } from '../graph/model';
 import { FONT, THEME } from '../theme';
 import type { Model } from '../types';
+import type { SavedCase, ReverseSearchResult } from '../types';
+import { reverseSearch } from '../investigations';
 import { Icon } from './Icon';
 
 interface Props {
@@ -15,6 +17,7 @@ interface Props {
   onHide: () => void;
   onRevealConnections: (id: string) => void;
   expanded: Set<string>;
+  onOpenCase?: (item: SavedCase) => void;
 }
 
 const sectionTitle: React.CSSProperties = {
@@ -25,7 +28,10 @@ const sectionTitle: React.CSSProperties = {
   color: THEME.muted,
 };
 
-export function RightPanel({ model, visible, selectedId, onPick, onHide, onRevealConnections, expanded }: Props) {
+export function RightPanel({ model, visible, selectedId, onPick, onHide, onRevealConnections, expanded, onOpenCase }: Props) {
+  const [reverse, setReverse] = useState<ReverseSearchResult | null>(null);
+  const [reverseLoading, setReverseLoading] = useState(false);
+  const [reverseError, setReverseError] = useState<string | null>(null);
   const node = selectedId ? model.nodes.get(selectedId) : undefined;
   const group = node ? getGroup(node.group) : null;
 
@@ -45,6 +51,19 @@ export function RightPanel({ model, visible, selectedId, onPick, onHide, onRevea
   const caseMembers = node?.raw?.caseIds ?? [];
   const caseButton: React.CSSProperties = { display: 'block', width: '100%', textAlign: 'left', overflowWrap: 'anywhere', fontFamily: FONT, fontSize: 12, padding: '7px 9px', border: `1px solid ${THEME.border}`, background: THEME.raised, color: THEME.text, cursor: 'pointer' };
   const needsReveal = node?.shared ? [...(model.adj.get(node.id) ?? [])].some((edge) => { const other = edge.from === node.id ? edge.to : edge.from; return ancestors(model, other).some((id) => !expanded.has(id)); }) : false;
+  const canReverseSearch = node?.group === 'org' || node?.group === 'email';
+  const runReverseSearch = async () => {
+    if (!node || !canReverseSearch) return;
+    setReverseLoading(true);
+    setReverseError(null);
+    try {
+      setReverse(await reverseSearch(node.group as 'org' | 'email', cleanLabel(node.label)));
+    } catch (error) {
+      setReverseError(error instanceof Error ? error.message : 'Не удалось выполнить поиск');
+    } finally {
+      setReverseLoading(false);
+    }
+  };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', color: THEME.text, fontFamily: FONT, fontSize: 13 }}>
@@ -86,6 +105,26 @@ export function RightPanel({ model, visible, selectedId, onPick, onHide, onRevea
                 </div>
                 {needsReveal && <button style={{ ...caseButton, marginTop: 8, color: THEME.thread }} onClick={() => onRevealConnections(node.id)}>[+] Раскрыть связанные ветки</button>}
                 <div style={{ color: THEME.muted, fontSize: 11, marginTop: 8 }}>Совпадение в сохранённых делах не доказывает общего владельца</div>
+              </>
+            )}
+            {canReverseSearch && (
+              <>
+                <button style={{ ...caseButton, marginTop: 12, color: THEME.accent }} disabled={reverseLoading} onClick={() => void runReverseSearch()}>
+                  {reverseLoading ? '[...] Ищем связанные дела' : '[>] Обратный поиск по базе'}
+                </button>
+                {reverseError && <div role="alert" style={{ color: THEME.thread, fontSize: 11, marginTop: 7 }}>{reverseError}</div>}
+                {reverse && (
+                  <div style={{ marginTop: 10, border: `1px solid ${THEME.border}`, padding: 9 }}>
+                    <div style={{ color: THEME.thread, fontSize: 11, marginBottom: 7 }}>НАЙДЕНО ДЕЛ / {reverse.cases.length}</div>
+                    {!reverse.cases.length && <div style={{ color: THEME.muted, fontSize: 11 }}>Совпадений среди сохранённых дел нет</div>}
+                    {reverse.cases.map((item) => (
+                      <button key={item.id} style={{ ...caseButton, marginTop: 5 }} onClick={() => onOpenCase?.(item)}>
+                        <span style={{ color: THEME.thread }}>●</span> {item.title || item.domain}
+                        {item.title && <span style={{ display: 'block', color: THEME.muted, fontSize: 10, marginTop: 3 }}>{item.domain}</span>}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </>
             )}
             {related.length > 0 && (

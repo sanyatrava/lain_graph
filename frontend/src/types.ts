@@ -32,6 +32,23 @@ export interface SavedCase {
   createdAt: string;
   updatedAt?: string;
   entities?: number;
+  title?: string;
+  notes?: string;
+}
+
+export interface InvestigationRun {
+  id: number;
+  status: string;
+  startedAt: string;
+  finishedAt?: string;
+  sources: Record<string, SourceStatus>;
+}
+
+export interface ReverseSearchResult {
+  query: string;
+  kind: 'org' | 'email';
+  cases: SavedCase[];
+  evidence: RawNode[];
 }
 
 export interface CaseConnection {

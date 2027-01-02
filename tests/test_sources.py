@@ -11,6 +11,7 @@ from services.investigation_status import calculate_investigation_status
 from services.mail import discover_mail
 from services.resolver import query_records, resolve_ip_addresses
 from services.service import _enrich_with_http_probe
+from services.http_probe import _is_public_address
 from sqlalchemy.engine import make_url
 
 
@@ -61,6 +62,12 @@ class SourceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calculate_investigation_status(sources), "completed")
         sources.pop("mail")
         self.assertEqual(calculate_investigation_status(sources), "incomplete")
+
+    def test_http_probe_rejects_non_public_addresses(self):
+        self.assertTrue(_is_public_address("8.8.8.8"))
+        for address in ("127.0.0.1", "10.0.0.1", "192.168.1.1", "169.254.1.1"):
+            with self.subTest(address=address):
+                self.assertFalse(_is_public_address(address))
 
     def test_database_url_escapes_password(self):
         password = "p%a:ss@word/!"
