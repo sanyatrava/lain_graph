@@ -19,19 +19,35 @@ Nodin - локальное рабочее пространство для OSINT-
 
 ## Установка
 
-Нужны только [Git](https://git-scm.com/downloads) и [Docker с Compose](https://docs.docker.com/compose/install/)
+Для запуска нужны только [Git](https://git-scm.com/downloads) и [Docker с Compose](https://docs.docker.com/compose/install/)
+
+### Linux
+
+Открой терминал и выполни
 
 ```bash
-git clone https://github.com/sanyatrava/Nodin.git
+git clone https://github.com/sanyatrava/Nodin.git nodin
 cd nodin
 docker compose up -d --build
 ```
 
+### Windows
+
+Установи и запусти [Docker Desktop](https://www.docker.com/products/docker-desktop/) с поддержкой WSL 2, затем открой PowerShell и выполни
+
+```powershell
+git clone https://github.com/sanyatrava/Nodin.git nodin
+cd nodin
+docker compose up -d --build
+```
+
+После запуска открой приложение в браузере
+
 **[Открыть Nodin - localhost:3000](http://localhost:3000)**
 
-API-ключи, аккаунт и `.env` не нужны
+API-ключи, регистрация и дополнительная настройка не требуются
 
-Для остановки без удаления расследований:
+Для остановки приложения без удаления сохранённых расследований
 
 ```bash
 docker compose down
