@@ -1,7 +1,7 @@
 import React from 'react';
 import type { LoadStatus } from '../hooks/useGraphData';
 import { FONT, THEME } from '../theme';
-import type { Model, SourceStatus } from '../types';
+import type { Model, RawGraph, SourceStatus } from '../types';
 import { GroupsList } from './GroupsList';
 import { Icon } from './Icon';
 import { InvestigationsTab } from './InvestigationsTab';
@@ -20,6 +20,7 @@ interface Props {
   visible: Set<string>;
   selectedId: string | null;
   onPick: (id: string) => void;
+  raw: RawGraph | null;
 }
 
 export function LeftPanel(p: Props) {
@@ -44,6 +45,7 @@ export function LeftPanel(p: Props) {
           status={p.status}
           onStart={p.onStart}
           onDemo={p.onDemo}
+          raw={p.raw}
         />
         {p.sources && <SourcesList sources={p.sources} investigationStatus={p.investigationStatus} retrying={p.retrying} onRetry={p.onRetry} />}
         <GroupsList model={p.model} visible={p.visible} selectedId={p.selectedId} onPick={p.onPick} />
