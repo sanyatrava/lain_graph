@@ -19,19 +19,17 @@ Nodin - локальное рабочее пространство для OSINT-
 
 ## Установка
 
-Нужны только [Git](https://git-scm.com/downloads) и [Docker с Compose](https://docs.docker.com/compose/install/) - отдельная установка Python, Node.js и PostgreSQL не требуется
+Нужны только [Git](https://git-scm.com/downloads) и [Docker с Compose](https://docs.docker.com/compose/install/)
 
 ```bash
-git clone https://github.com/sanyatrava/lain_graph.git nodin
+git clone https://github.com/sanyatrava/Nodin.git
 cd nodin
 docker compose up -d --build
 ```
 
 **[Открыть Nodin - localhost:3000](http://localhost:3000)**
 
-Первый запуск может занять несколько минут - Docker скачает зависимости, запустит PostgreSQL и применит миграции Alembic
-
-API-ключи, аккаунт и обязательный `.env` не нужны
+API-ключи, аккаунт и `.env` не нужны
 
 Для остановки без удаления расследований:
 
@@ -65,7 +63,7 @@ docker compose down
 | | |
 | :--- | :--- |
 | **Расследования** | Отдельные сохранённые дела, история запусков, защита от дублирования |
-| **Интерактивный граф** | Древо для чтения иерархии, радиальные облака для обзора инфраструктуры, поиск объектов и свойства выбранной ноды |
+| **Интерактивный граф** | Древо для чтения иерархии, радиальные облака для обзора инфраструктуры, поиск объектов, свойства нод и обратный поиск по организации или email |
 | **Доска дел** | Красные нити между делами, фильтр и переход к общей сущности |
 | **Сбор и обогащение** | DNS, почтовые записи, Certificate Transparency, HTTP и RIPEstat |
 | **Частичные результаты** | Просмотр ошибок источников, повтор отдельного запроса без полного пересбора |
@@ -117,7 +115,7 @@ flowchart LR
 - **[Устойчивость к отказам](services/retry.py)** - обязательные источники определяют статус дела, RIPEstat не блокирует завершение, отдельные попытки записываются в историю
 - **[Отрисовка](frontend/src/graph/scene.ts)** - собственная модель графа и Canvas 2D с детерминированными раскладками, плавным переходом к рассчитанным позициям и управлением масштабом
 
-[Схема базы данных, транзакции и устройство бэкенда](docs/backend.md) &nbsp;·&nbsp; [Интерактивная карта кода в GitDiagram](https://gitdiagram.com/sanyatrava/lain_graph)
+[Схема базы данных, транзакции и устройство бэкенда](docs/backend.md) &nbsp;·&nbsp; [Интерактивная карта кода в GitDiagram](https://gitdiagram.com/sanyatrava/Nodin)
 
 ### Структура проекта
 
@@ -146,9 +144,11 @@ Swagger UI - **[localhost:8000/docs](http://localhost:8000/docs)**
 | PATCH | `/api/investigations/{id}` | Изменить название или заметки |
 | DELETE | `/api/investigations/{id}` | Удалить дело |
 | GET | `/api/investigations/network` | Общий граф всех расследований |
+| GET | `/api/investigations/{id}/runs` | История запусков и статусы источников |
+| GET | `/api/investigations/reverse-search` | Найти дела по организации или email |
 | POST | `/api/investigations/{id}/sources/{source}/retry` | Повторить один источник |
 
-Изменение названия, заметок и удаление пока доступны через API, а не через интерфейс
+Изменение названия, заметок, история и удаление доступны на доске дел и через API
 
 [Примеры curl, контракты ответов и статусы ошибок](docs/backend.md#api)
 
