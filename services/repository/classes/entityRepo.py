@@ -1,43 +1,39 @@
+from itertools import batched
 from typing import Any
 
-from rich.console import Console
-from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.postgresql import JSONB, insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import func
+from sqlalchemy import case, literal, select
 
 from services.repository.models import Entity
-
-console = Console()
-
 
 class EntityRepository:
     def __init__(self, session: AsyncSession):
         self.session = session
 
-    async def get_ent(self, entity_type: str, entity_value: str) -> Entity:
-        stmt = select(Entity).where(
-            Entity.type == entity_type,
-            Entity.value == entity_value,
+    async def ensure_root(self, domain: str) -> int:
+        """Получает id домена или создаёт его, не перезаписывая общую сущность"""
+        stmt = (
+            pg_insert(Entity)
+            .values(type="root", value=domain, details={"id": domain, "label": domain, "group": "root"})
+            .on_conflict_do_nothing(index_elements=["value"])
+            .returning(Entity.id)
         )
         result = await self.session.execute(stmt)
-        entity = result.scalar_one_or_none()
+        entity_id = result.scalar_one_or_none()
+        if entity_id is not None:
+            return entity_id
 
-        if entity is not None:
-            return entity
-
-        new_entity = Entity(type=entity_type, value=entity_value)
-        self.session.add(new_entity)
-        await self.session.flush()
-        return new_entity
+        # Вторая транзакция увидит существующую сущность после завершения первой
+        return (await self.session.execute(select(Entity.id).where(Entity.value == domain))).scalar_one()
 
     async def insert_nodes(self, items: list[dict[str, Any]]) -> dict[str, int]:
         """
-        Сохраняет узлы и их полный JSON-объект в Entity.details за один запрос.
-        Возвращает словарь {value: entity_id}.
+        Сохраняет узлы и их JSON-объекты в Entity.details порциями
+        Возвращает словарь {value: entity_id}
         """
         if not items:
-            console.print("[red]Ошибка:[/red] items пустые (insert_nodes)")
             return {}
 
         uniq_nodes: dict[str, dict[str, Any]] = {}
@@ -47,7 +43,6 @@ class EntityRepository:
                 uniq_nodes[value] = item
 
         if not uniq_nodes:
-            console.print("[red]Ошибка:[/red] uniq_nodes пустые (insert_nodes)")
             return {}
 
         ent_rows = [
@@ -56,18 +51,39 @@ class EntityRepository:
                 "value": value,
                 "details": node,
             }
-            for value, node in uniq_nodes.items()
+            for value, node in sorted(uniq_nodes.items())
         ]
 
-        stmt = pg_insert(Entity).values(ent_rows)
-        upsert_stmt = stmt.on_conflict_do_update(
-            index_elements=["value"],
-            set_={
-                "type": stmt.excluded.type,
-                "details": stmt.excluded.details,
-                "updated_at": func.now(),
-            },
-        ).returning(Entity.id, Entity.value)
+        mapping = {}
 
-        result = await self.session.execute(upsert_stmt)
-        return {row.value: int(row.id) for row in result.all()}
+        # Большие графы сохраняем порциями, не выходя за лимит параметров PostgreSQL
+        # Сортировка выше задаёт единый порядок блокировки общих сущностей
+        for batch in batched(ent_rows, 1000):
+            stmt = pg_insert(Entity).values(list(batch))
+
+            # При повторе DNS не затираем свойства IP, которые ранее записал RIPEstat
+            # Слияние выполняется в БД на актуальной строке, а не на старой копии в Python
+            empty = literal({}, type_=JSONB)
+
+            def json_object(value):
+                return case((func.jsonb_typeof(value) == "object", value), else_=empty)
+
+            properties = json_object(Entity.details["details"]).op("||")(
+                json_object(stmt.excluded.details["details"])
+            )
+            merged = json_object(Entity.details).op("||")(stmt.excluded.details).op("||")(
+                func.jsonb_build_object("details", properties)
+            )
+            upsert_stmt = stmt.on_conflict_do_update(
+                index_elements=["value"],
+                set_={
+                    "type": stmt.excluded.type,
+                    "details": merged,
+                    "updated_at": func.now(),
+                },
+            ).returning(Entity.id, Entity.value)
+
+            result = await self.session.execute(upsert_stmt)
+            mapping.update({row.value: int(row.id) for row in result.all()})
+
+        return mapping

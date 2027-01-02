@@ -1,7 +1,10 @@
+# Сохраняем имя проекта Compose, чтобы переименование папки не создало пустой том БД
+name: lain_graph
+
 services:
   db:
     image: postgres:16-alpine
-    container_name: lain_graph_db
+    container_name: nodin_db
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
@@ -10,7 +13,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-lain_graph}"]
+      test: ["CMD-SHELL", 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
       interval: 5s
       timeout: 5s
       retries: 5
@@ -19,8 +22,7 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile
-      network: host
-    container_name: lain_graph_backend
+    container_name: nodin_backend
     restart: unless-stopped
     environment:
       POSTGRES_HOST: db
@@ -33,20 +35,19 @@ services:
         condition: service_healthy
 
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
 
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
-      network: host
-    container_name: lain_graph_frontend
+    container_name: nodin_frontend
     restart: unless-stopped
     depends_on:
       - backend
     ports:
-      # что бы был доступен в браузере на порту 3000
-      - "3000:80"
+      # Доступ из браузера только на этом компьютере
+      - "127.0.0.1:3000:80"
 
 volumes:
   postgres_data:

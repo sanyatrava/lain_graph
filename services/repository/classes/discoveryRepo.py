@@ -1,9 +1,9 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.postgresql import distinct_on, insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.sql import func
+from sqlalchemy import func, select
 
 from services.repository.models import DiscoveryRun, SourceResult
 
@@ -19,9 +19,9 @@ class DiscoveryRunRepository:
         status: str = "finished",
     ) -> int:
         """
-        Создает запись в DiscoveryRun и возвращает DiscoveryRun.id
+        Создаёт запись в DiscoveryRun и возвращает DiscoveryRun.id
         """
-        
+
         stmt = (
             pg_insert(DiscoveryRun)
             .values(
@@ -43,7 +43,7 @@ class DiscoveryRunRepository:
         """
         Статус каждого источника(crt.sh, ripestat, ...) в конкретном запуске
         """
-        
+
         if not sources_meta:
             return
 
@@ -60,3 +60,66 @@ class DiscoveryRunRepository:
 
         stmt = pg_insert(SourceResult).values(rows)
         await self.session.execute(stmt)
+
+    async def latest_sources(self, investigation_id: int) -> tuple[int | None, dict[str, Any]]:
+        """Возвращает последний статус отдельно для каждого источника"""
+        stmt = (
+            select(
+                DiscoveryRun.id.label("run_id"),
+                SourceResult.source,
+                SourceResult.status,
+                SourceResult.duration_ms,
+                SourceResult.error_msg,
+            )
+            .join(SourceResult, SourceResult.discovery_run_id == DiscoveryRun.id)
+            .where(DiscoveryRun.investigation_id == investigation_id)
+            .ext(distinct_on(SourceResult.source))
+            .order_by(SourceResult.source, DiscoveryRun.id.desc(), SourceResult.id.desc())
+        )
+
+        rows = (await self.session.execute(stmt)).mappings().all()
+        sources = {}
+
+        # Повтор одного источника не должен стирать статусы остальных источников
+        for row in rows:
+            sources[row["source"]] = {
+                "ok": row["status"] == "success",
+                "message": row["error_msg"] or None,
+                "ms": row["duration_ms"],
+            }
+
+        return max((row["run_id"] for row in rows), default=None), sources
+
+    async def list_runs(self, investigation_id: int) -> list[dict[str, Any]]:
+        """Возвращает историю запусков вместе со статусами всех источников"""
+        stmt = (
+            select(
+                DiscoveryRun.id,
+                DiscoveryRun.status,
+                DiscoveryRun.started_at,
+                DiscoveryRun.finished_at,
+                SourceResult.source,
+                SourceResult.status.label("source_status"),
+                SourceResult.duration_ms,
+                SourceResult.error_msg,
+            )
+            .outerjoin(SourceResult, SourceResult.discovery_run_id == DiscoveryRun.id)
+            .where(DiscoveryRun.investigation_id == investigation_id)
+            .order_by(DiscoveryRun.id.desc(), SourceResult.id)
+        )
+        grouped: dict[int, dict[str, Any]] = {}
+        for row in (await self.session.execute(stmt)).mappings():
+            item = grouped.setdefault(row["id"], {
+                "id": row["id"],
+                "status": row["status"],
+                "started_at": row["started_at"],
+                "finished_at": row["finished_at"],
+                "sources": {},
+            })
+            if row["source"]:
+                item["sources"][row["source"]] = {
+                    "ok": row["source_status"] == "success",
+                    "message": row["error_msg"] or None,
+                    "ms": row["duration_ms"],
+                }
+        return list(grouped.values())

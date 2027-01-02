@@ -1,1 +1,36 @@
-/* @import "tailwindcss"; */
+.nodin-app {
+  color-scheme: dark;
+  --nodin-hover: #9db5c310;
+}
+
+.nodin-app button:not(:disabled) {
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, opacity 120ms ease;
+}
+
+.nodin-app button:not(:disabled):hover {
+  filter: brightness(1.13);
+}
+
+.nodin-app input::placeholder {
+  color: #647686;
+}
+
+.nodin-brand {
+  text-shadow: 0 0 16px #ff8b5c3b;
+}
+
+.nodin-entity-row:hover {
+  background: var(--nodin-hover) !important;
+}
+
+.nodin-app *::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nodin-app * {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+  }
+}

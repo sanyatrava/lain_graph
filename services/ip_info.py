@@ -193,7 +193,7 @@ async def enrich_ips(ips: list[str]) -> dict:
 
     async with httpx.AsyncClient(
         timeout=httpx.Timeout(8.0, connect=3.0),
-        headers={"User-Agent": "LAIN/1.0"},
+        headers={"User-Agent": "Nodin/1.0"},
         limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
     ) as http:
         rc = RipeClient(http)

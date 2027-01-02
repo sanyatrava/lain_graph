@@ -185,3 +185,127 @@ test('Физика сохраняет структуру и центральну
     scene.clear();
   }
 });
+
+test('Пустой успешный ответ crt.sh не переводит дело в ошибку', async () => {
+  const { applyRetry } = await server.ssrLoadModule('/src/graph/mergeGraph.ts');
+  const raw = fixture();
+  const next = applyRetry(raw, 'crt.sh', {
+    nodes: [], links: [], status: { ok: true },
+    investigationStatus: 'completed', runId: 2,
+    sources: { 'crt.sh': { ok: true }, 'probe_http': { ok: true } },
+  }, 10, 'alpha.example');
+  assert.equal(next.meta.sources['crt.sh'].ok, true);
+  assert.equal(next.meta.investigationStatus, 'completed');
+  assert.equal(next.meta.cases[0].status, 'completed');
+});
+
+test('Запоздалый ответ повтора не перезаписывает новые статусы', async () => {
+  const { applyRetry } = await server.ssrLoadModule('/src/graph/mergeGraph.ts');
+  const raw = fixture();
+  const patch = {
+    nodes: [], links: [], investigationStatus: 'completed', runId: 4,
+    sources: { dns: { ok: true }, mail: { ok: true } },
+  };
+  const saved = applyRetry(raw, 'dns', patch, 10, 'alpha.example');
+  const older = applyRetry(saved, 'mail', {
+    ...patch, runId: 3, investigationStatus: 'incomplete', sources: { mail: { ok: false } },
+  }, 10, 'alpha.example');
+  assert.equal(older.meta.investigationStatus, 'completed');
+  assert.equal(older.meta.sources.mail.ok, true);
+  assert.equal(older.meta.runId, 4);
+});
+
+test('Демо показывает связанные дела, цепочку расследований и одно изолированное дело', async () => {
+  const { buildDemo, selectDemoCase, DEMO_DOMAIN } = await server.ssrLoadModule('/src/demo.ts');
+  const raw = buildDemo();
+  const data = addOwnershipNodes(raw);
+  const { shared, connections } = correlate(data);
+  assert.equal(raw.meta.cases.length, 4);
+  assert.deepEqual(connections.map(({ a, b }) => [a, b]), [[1, 2], [2, 3]]);
+  for (const id of ['192.0.2.80', 'prefix:192.0.2.64/26', 'asn:64518', 'org:atlas network', 'email:noc@atlas-net.example', 'ns.shared.atlas-net.example']) {
+    assert.deepEqual(shared.get(id), [1, 2], id);
+  }
+  assert.ok([...shared.values()].every((ids) => !ids.includes(4)));
+  const nodes = new Map(raw.nodes.map((node) => [node.id, node]));
+  for (const e of raw.links) for (const id of e.caseIds) {
+    assert.ok(nodes.get(e.source).caseIds.includes(id));
+    assert.ok(nodes.get(e.target).caseIds.includes(id));
+  }
+  const model = buildModel(raw, DEMO_DOMAIN);
+  assert.deepEqual(model.roots, ['atlas.example', 'relay.example']);
+  assert.ok(model.threads.length >= 12);
+  assert.equal(buildModel(selectDemoCase(raw, 2), 'relay.example').roots.length, 3);
+  assert.deepEqual(buildModel(selectDemoCase(raw, 4), 'archive.example').roots, ['archive.example']);
+});
+
+test('Повтор источника в демо обновляет только выбранное дело', async () => {
+  const { buildDemo, buildDemoRetry, applyDemoRetry, selectDemoCase, DEMO_DOMAIN } = await server.ssrLoadModule('/src/demo.ts');
+  const raw = buildDemo();
+  assert.equal(raw.meta.investigationStatus, 'incomplete');
+  const probe = applyDemoRetry(raw, 'probe_http', { nodes: [], links: [], status: { ok: true } }, 420, DEMO_DOMAIN);
+  assert.equal(probe.meta.sources.probe_http.ok, true);
+  assert.equal(probe.meta.sources['crt.sh'].ok, false);
+  assert.equal(probe.meta.investigationStatus, 'incomplete');
+  const patch = await buildDemoRetry('crt.sh', DEMO_DOMAIN);
+  const next = applyDemoRetry(raw, 'crt.sh', patch, 420, DEMO_DOMAIN);
+  assert.equal(next.meta.investigationStatus, 'completed');
+  assert.equal(next.meta.sources['crt.sh'].ok, true);
+  assert.equal(next.meta.sources.probe_http.ok, true);
+  assert.equal(next.nodes.length, raw.nodes.length + 4);
+  assert.deepEqual(next.nodes.find((n) => n.id === 'events.' + DEMO_DOMAIN).caseIds, [1]);
+  assert.equal(selectDemoCase(selectDemoCase(next, 2), 1).meta.investigationStatus, 'completed');
+  assert.deepEqual(next.meta.cases.slice(1), raw.meta.cases.slice(1));
+  assert.equal(raw.meta.investigationStatus, 'incomplete');
+});
+
+test('Полное раскрытие и смена режима завершаются за 440 мс независимо от FPS', async () => {
+  const { SETTLE_MS } = await server.ssrLoadModule('/src/graph/scene.ts');
+  const model = buildModel(denseFixture(), 'alpha.example');
+  const layout = (mode, expanded) => computeLayout(model, expanded, mode, new Map());
+  const initial = layout('tree', defaultExpanded(model));
+  const full = layout('tree', allExpandable(model));
+  const cloud = layout('cloud', allExpandable(model));
+  const collapsed = layout('cloud', new Set());
+  for (const fps of [30, 144]) {
+    const scene = new Scene();
+    let time = 0;
+    scene.retarget(model, initial);
+    scene.step(time);
+    scene.step(time += 180);
+    for (const target of [full, cloud, collapsed]) {
+      const start = time;
+      scene.retarget(model, target, target === cloud || target === collapsed);
+      scene.step(start);
+      for (let t = 1000 / fps; t < SETTLE_MS; t += 1000 / fps) scene.step(start + t);
+      scene.step(time = start + SETTLE_MS);
+      assert.equal(scene.nodes.size, target.pos.size);
+      for (const [id, point] of target.pos) {
+        const node = scene.nodes.get(id);
+        assert.equal(node.a, 1, id);
+        assert.ok(Math.hypot(node.x - point.x, node.y - point.y) < 0.001, id);
+      }
+    }
+    scene.retarget(model, full, false, true);
+    scene.step(time += 1);
+    assert.equal(scene.nodes.size, full.pos.size);
+    for (const [id, point] of full.pos) assert.deepEqual([scene.nodes.get(id).x, scene.nodes.get(id).y], [point.x, point.y]);
+  }
+});
+
+test('Радиальные облака не перекрывают видимые ноды и соседние поддеревья', async () => {
+  const { buildDemo, DEMO_DOMAIN } = await server.ssrLoadModule('/src/demo.ts');
+  for (const model of [buildModel(denseFixture(), 'alpha.example'), buildModel(buildDemo(), DEMO_DOMAIN)]) {
+    const layout = computeLayout(model, allExpandable(model), 'cloud', new Map());
+    const entries = [...layout.pos].filter(([id]) => !model.shared.has(id));
+    for (let i = 0; i < entries.length; i++) {
+      const [a, p] = entries[i];
+      const ma = layout.metrics.get(a);
+      const ra = ma.pill ? Math.hypot(ma.w / 2, ma.h / 2) : ma.r;
+      for (const [b, q] of entries.slice(i + 1)) {
+        const mb = layout.metrics.get(b);
+        const rb = mb.pill ? Math.hypot(mb.w / 2, mb.h / 2) : mb.r;
+        assert.ok(Math.hypot(p.x - q.x, p.y - q.y) >= ra + rb, a + ' / ' + b);
+      }
+    }
+  }
+});

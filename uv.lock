@@ -441,7 +441,7 @@ wheels = [
 ]
 
 [[package]]
-name = "lain"
+name = "nodin"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

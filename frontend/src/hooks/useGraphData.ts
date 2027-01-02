@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
-import { describeError, fetchGraph, retrySource } from '../api';
-import { buildDemo, buildDemoRetry, DEMO_DOMAIN } from '../demo';
+import { describeError, retrySource } from '../api';
+import { applyDemoRetry, buildDemo, buildDemoRetry, DEMO_DOMAIN, selectDemoCase } from '../demo';
 import { applyRetry, withSourceStatus } from '../graph/mergeGraph';
 import { fetchInvestigationNetwork, startInvestigation } from '../investigations';
 import type { InvestigationItem } from '../investigations';
@@ -12,7 +12,6 @@ export type LoadStatus =
   | { kind: 'ok'; ms: number; nodes: number; at: string }
   | { kind: 'error'; message: string };
 
-const REQUEST_TIMEOUT_MS = 90_000;
 const RETRY_TIMEOUT_MS = 60_000;
 
 const now = () => new Date().toLocaleTimeString('ru-RU');
@@ -29,6 +28,7 @@ export function useGraphData() {
   const abortRef = useRef<AbortController | null>(null);
   const retryRef = useRef(new Map<string, AbortController>());
   const demoRef = useRef(false);
+  const [isDemo, setIsDemo] = useState(false);
   const domainRef = useRef('');
   const rawRef = useRef<RawGraph | null>(null);
   rawRef.current = raw;
@@ -39,46 +39,17 @@ export function useGraphData() {
     retryRef.current.clear();
     setRetrying(new Set());
     demoRef.current = isDemo;
+    setIsDemo(isDemo);
     setRaw(data);
     setDomain(forDomain);
     setGraphKey((k) => k + 1);
   }, []);
 
-  /* ───── поиск домена ───── */
-  const load = useCallback(
-    async (input: string) => {
-      const d = input.trim().toLowerCase().replace(/\.$/, '');
-      if (!d) return;
-
-      abortRef.current?.abort();
-      const ctrl = new AbortController();
-      abortRef.current = ctrl;
-      let timedOut = false;
-      const timer = window.setTimeout(() => {
-        timedOut = true;
-        ctrl.abort();
-      }, REQUEST_TIMEOUT_MS);
-      const t0 = performance.now();
-      setStatus({ kind: 'loading' });
-
-      try {
-        const data = await fetchGraph(d, ctrl.signal);
-        replaceGraph(data, d, false);
-        setStatus({ kind: 'ok', ms: performance.now() - t0, nodes: data.nodes.length, at: now() });
-      } catch (e) {
-        setStatus({ kind: 'error', message: describeError(e, timedOut, REQUEST_TIMEOUT_MS / 1000) });
-      } finally {
-        window.clearTimeout(timer);
-        if (abortRef.current === ctrl) abortRef.current = null;
-      }
-    },
-    [replaceGraph]
-  );
-
   const cancel = useCallback(() => abortRef.current?.abort(), []);
 
   const loadDemo = useCallback(() => {
     abortRef.current?.abort();
+    abortRef.current = null;
     const data = buildDemo();
     replaceGraph(data, DEMO_DOMAIN, true);
     setStatus({ kind: 'ok', ms: 0, nodes: data.nodes.length, at: now() });
@@ -103,14 +74,15 @@ export function useGraphData() {
           try {
             const network = await fetchInvestigationNetwork(data.meta.investigationId, ctrl.signal);
             if (network.nodes.some((n) => n.caseIds?.includes(data.meta!.investigationId!))) {
-              graph = { ...network, meta: { ...data.meta, ...network.meta, sources: data.meta.sources, runId: data.meta.runId } };
+              graph = { ...network, meta: { ...data.meta, ...network.meta } };
             }
           } catch {
             /* новое расследование уже сохранено, можно показать его локальный граф */
           }
         }
         if (ctrl.signal.aborted) return { ok: false, message: 'Запрос отменён' };
-        replaceGraph(graph, d, false);
+        const root = data.nodes.find((node) => node.group === 'root')?.id ?? d;
+        replaceGraph(graph, root, false);
         setStatus({ kind: 'ok', ms: performance.now() - t0, nodes: graph.nodes.length, at: now() });
         return { ok: true };
       } catch (e) {
@@ -126,8 +98,16 @@ export function useGraphData() {
   );
 
   const openInvestigation = useCallback(
-    async (item: InvestigationItem): Promise<{ ok: boolean; message?: string }> => {
+    async (item: InvestigationItem, demo = false): Promise<{ ok: boolean; message?: string }> => {
       abortRef.current?.abort();
+      if (demo) {
+        abortRef.current = null;
+        const base = demoRef.current && rawRef.current ? rawRef.current : buildDemo();
+        const data = selectDemoCase(base, item.id);
+        replaceGraph(data, item.domain, true);
+        setStatus({ kind: 'ok', ms: 0, nodes: data.nodes.length, at: now() });
+        return { ok: true };
+      }
       const ctrl = new AbortController();
       abortRef.current = ctrl;
       try {
@@ -168,16 +148,21 @@ export function useGraphData() {
 
     try {
       const patch = demoRef.current
-        ? await buildDemoRetry(source)
-        : await retrySource(source, domainRef.current, base.meta?.investigationId, ctrl.signal);
+        ? await buildDemoRetry(source, protectedId)
+        : await retrySource(source, base.meta?.investigationId, ctrl.signal);
       if (retryRef.current.get(source) !== ctrl) return;
       const ms = Math.round(performance.now() - t0);
-      setRaw((prev) => (prev ? applyRetry(prev, source, patch, ms, protectedId) : prev));
+      setRaw((prev) => (prev ? (demoRef.current ? applyDemoRetry(prev, source, patch, ms, protectedId) : applyRetry(prev, source, patch, ms, protectedId)) : prev));
     } catch (e) {
       if (retryRef.current.get(source) !== ctrl) return;
       const ms = Math.round(performance.now() - t0);
       const message = describeError(e, timedOut, RETRY_TIMEOUT_MS / 1000);
-      setRaw((prev) => (prev ? withSourceStatus(prev, source, { ok: false, message, ms }) : prev));
+      // Ошибка доставки ответа не означает, что источник на сервере завершился ошибкой
+      setRaw((prev) => (prev ? withSourceStatus(prev, source, {
+        ok: prev.meta?.sources[source]?.ok ?? false,
+        message: `Не получен ответ API: ${message}`,
+        ms,
+      }) : prev));
     } finally {
       window.clearTimeout(timer);
       if (retryRef.current.get(source) === ctrl) {
@@ -191,5 +176,5 @@ export function useGraphData() {
     }
   }, []);
 
-  return { raw, graphKey, domain, status, retrying, load, start, loadDemo, cancel, retry, openInvestigation };
+  return { raw, graphKey, domain, status, retrying, isDemo, start, loadDemo, cancel, retry, openInvestigation };
 }

@@ -1,221 +1,161 @@
+from typing import Annotated, Literal
 
-from typing import Any
+from fastapi import APIRouter, Path, Query, status
 
-from fastapi import APIRouter, HTTPException, status
-from pydantic import BaseModel
-from rich.console import Console
-
-from services.repository.uow import UnitOfWork
-from services.service import dns_discover_graph
-
-router = APIRouter(tags=["INVESTIGATION"])
-console = Console()
-
-
-class InvestigationStart(BaseModel):
-    domain: str
-
-
-@router.post("", status_code=status.HTTP_201_CREATED)
-async def start_investigation(payload: InvestigationStart) -> dict[str, Any]:
-    domain = payload.domain.strip().lower().rstrip(".")
-    if not domain:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Укажи домен для расследования")
-
-    async with UnitOfWork() as uow:
-        existing = await uow.investigation.get_all_investigations_repo()
-
-    duplicate = next(
-        (item for item in existing if str(item.get("root_entity_value", "")).strip().lower().rstrip(".") == domain),
-        None,
-    )
-    if duplicate:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"Расследование для {domain} уже существует, открой его из списка",
-        )
-
-    try:
-        return await dns_discover_graph(domain)
-    except Exception as exc:
-        console.print_exception()
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Не удалось начать расследование: {exc}")
+from backend.schemas import (
+    ErrorResponse,
+    GraphResponse,
+    InvestigationRead,
+    InvestigationStart,
+    InvestigationUpdate,
+    RetryResponse,
+    InvestigationRunRead,
+    ReverseSearchResponse,
+)
+from services import investigations
+from services.retry import Source, retry_source as retry_investigation_source
 
 
-@router.get("")
-async def get_all_investigations() -> list[dict[str, Any]]:
+router = APIRouter(prefix="/investigations", tags=["Investigations"])
+
+InvestigationId = Annotated[int, Path(gt=0, description="ID сохранённого расследования")]
+NOT_FOUND = {404: {"model": ErrorResponse, "description": "Расследование не найдено"}}
+CONFLICT = {409: {"model": ErrorResponse, "description": "Расследование для домена уже существует"}}
+
+
+# Роутер отвечает только за HTTP, валидацию и документацию Swagger
+@router.post(
+    "",
+    status_code=status.HTTP_201_CREATED,
+    response_model=GraphResponse,
+    response_model_exclude_none=True,
+    responses=CONFLICT,
+    summary="Создать расследование",
+)
+async def start_investigation(payload: InvestigationStart):
     """
-    Возвращает абсолютно все расследования что есть
-    
-    ```json
-    [
-        {
-            "id": 2,
-            "status": "completed",
-            "updated_at": "2026-12-10T21:15:08.915432",
-            "root_entity_id": 650,
-            "created_at": "2026-11-24T17:14:56.383536",
-            "root_entity_value": "github.com"
-        }
-    ]
-    ```
+    Запускает сбор DNS, почтовых записей, сертификатов и сетевых данных,
+    сохраняет новое дело и возвращает граф со статусами источников
+
+    Дело сразу резервируется со статусом incomplete, повторный запрос возвращает 409
+    Завершение требует успеха DNS, mail, crt.sh и probe_http, RIPEstat необязательный
     """
-    
-    try:
-    
-        async with UnitOfWork() as uow:
-            invest = await uow.investigation.get_all_investigations_repo()
-            
-            return invest
-        
-    except Exception as e:
-        console.print(e)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Couldn`t fetch investigation list"
-        )
+    return await investigations.start_investigation(payload.domain)
 
 
-@router.get("/network")
-async def get_investigation_network(active_id: int | None = None) -> dict[str, Any]:
-    """Возвращает общий граф расследований и явные связи по общим сущностям"""
-    try:
-        async with UnitOfWork() as uow:
-            investigations = await uow.investigation.get_all_investigations_repo()
-            snapshots: list[tuple[dict[str, Any], dict[str, Any]]] = []
-            for item in investigations:
-                graph = await uow.investigation.get_investigation_graph(int(item["id"]))
-                if graph.get("nodes"):
-                    snapshots.append((item, graph))
-
-        nodes_by_id: dict[str, dict[str, Any]] = {}
-        links_by_key: dict[tuple[str, str, str], dict[str, Any]] = {}
-        cases: list[dict[str, Any]] = []
-        snapshot_by_id = {int(item["id"]): graph for item, graph in snapshots}
-
-        for item in investigations:
-            case_id = int(item["id"])
-            root = str(item.get("root_entity_value", "")).strip().lower().rstrip(".")
-            graph = snapshot_by_id.get(case_id, {})
-            entity_ids: set[str] = set()
-
-            for node in graph.get("nodes", []):
-                if not isinstance(node, dict) or not node.get("id"):
-                    continue
-                node_id = str(node["id"])
-                entity_ids.add(node_id)
-                current = nodes_by_id.get(node_id)
-                if current is None:
-                    current = {**node, "case_ids": []}
-                    nodes_by_id[node_id] = current
-                else:
-                    current["details"] = {**(current.get("details") or {}), **(node.get("details") or {})}
-                if case_id not in current["case_ids"]:
-                    current["case_ids"].append(case_id)
-
-            for link in graph.get("links", []):
-                if not isinstance(link, dict) or not link.get("source") or not link.get("target"):
-                    continue
-                source = str(link["source"])
-                target = str(link["target"])
-                if source not in entity_ids or target not in entity_ids:
-                    continue
-                label = str(link.get("label", ""))
-                key = (source, target, label)
-                current = links_by_key.setdefault(key, {
-                    "source": source, "target": target, "label": label, "case_ids": [],
-                })
-                if case_id not in current["case_ids"]:
-                    current["case_ids"].append(case_id)
-
-            cases.append({
-                "id": case_id,
-                "domain": root,
-                "status": item.get("status", ""),
-                "created_at": item.get("created_at"),
-                "updated_at": item.get("updated_at"),
-                "entities_count": len(entity_ids),
-            })
-
-        for case in cases:
-            if case["domain"] in nodes_by_id:
-                nodes_by_id[case["domain"]]["group"] = "root"
-
-        selected = active_id if active_id and any(int(item["id"]) == active_id for item, _ in snapshots) else None
-        nodes = list(nodes_by_id.values())
-        links = list(links_by_key.values())
-        return {
-            "nodes": nodes,
-            "links": links,
-            "meta": {
-                "investigation_id": selected,
-                "network": True,
-                "cases": cases,
-                "counts": {
-                    "entities": len(nodes),
-                    "relationships": len(links),
-                    "ips": sum(1 for node in nodes if node.get("group") == "ip"),
-                },
-            },
-        }
-    except Exception as exc:
-        console.print(str(exc))
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Internal server error")
+@router.get(
+    "",
+    response_model=list[InvestigationRead],
+    summary="Получить список расследований",
+)
+async def get_all_investigations():
+    """Возвращает сохранённые дела, их домены, метаданные и количество сущностей"""
+    return await investigations.list_investigations()
 
 
-@router.get("/{investigation_id}")
-async def get_investigation(investigation_id: int) -> dict[str, Any]:
+@router.get(
+    "/reverse-search",
+    response_model=ReverseSearchResponse,
+    summary="Найти дела по организации или email",
+)
+async def reverse_search(
+    kind: Annotated[Literal["org", "email"], Query(description="Тип регистрационной зацепки")],
+    value: Annotated[str, Query(min_length=3, max_length=320, description="Организация или email")],
+):
+    """Ищет все сохранённые дела, в графах которых встречается организация или контакт"""
+    return await investigations.reverse_search(kind, value)
+
+
+# Статичный маршрут /network объявляем раньше /{investigation_id},
+# иначе FastAPI может принять слово network за id расследования
+@router.get(
+    "/network",
+    response_model=GraphResponse,
+    response_model_exclude_none=True,
+    responses=NOT_FOUND,
+    summary="Получить общий граф расследований",
+)
+async def get_investigation_network(
+    active_id: Annotated[int | None, Query(gt=0, description="Активное дело для отображения его статусов")] = None,
+):
     """
-    Возвращает ноды и связи конкретного расследования
-    ```json
-    {
-        "nodes": result_graph["nodes"],
-        "links": result_graph["links"],
-        
-        "source": "DataBase"
-    }
-    ```
+    Возвращает единый граф всех сохранённых дел без дублирования сущностей
+
+    case_ids показывают принадлежность нод и рёбер к расследованиям
+    active_id добавляет статусы источников выбранного дела, но не фильтрует общий граф
     """
-    
-    
-    if not investigation_id or investigation_id <= 0:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No Investigation id"
-        )
-    
-    
-    try:
-        
-        async with UnitOfWork() as ouw:
-            
-            result_graph = await ouw.investigation.get_investigation_graph(investigation_id)
-        
-        if not result_graph or not result_graph.get("nodes"):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Invalid investigation id"
-            )
-        
-        
-        return {
-            "nodes": result_graph["nodes"],
-            "links": result_graph["links"],
-            "meta": {
-                "investigation_id": investigation_id,
-                "source": "DataBase",
-                "counts": {
-                    "entities": len(result_graph["nodes"]),
-                    "relationships": len(result_graph["links"]),
-                },
-            },
-        }
-    
-    except HTTPException:
-        raise
-    except Exception as e:
-        console.print(str(e))
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Internal server error",
-        )
+    return await investigations.get_network(active_id)
+
+
+@router.get(
+    "/{investigation_id}",
+    response_model=GraphResponse,
+    response_model_exclude_none=True,
+    responses=NOT_FOUND,
+    summary="Получить расследование",
+)
+async def get_investigation(investigation_id: InvestigationId):
+    """Возвращает граф одного дела, его метаданные и последние статусы источников"""
+    return await investigations.get_investigation(investigation_id)
+
+
+@router.get(
+    "/{investigation_id}/runs",
+    response_model=list[InvestigationRunRead],
+    responses=NOT_FOUND,
+    summary="Получить историю запусков",
+)
+async def get_investigation_runs(investigation_id: InvestigationId):
+    """Возвращает запуски сбора и статусы источников по каждому запуску"""
+    return await investigations.list_runs(investigation_id)
+
+
+@router.patch(
+    "/{investigation_id}",
+    response_model=InvestigationRead,
+    responses=NOT_FOUND,
+    summary="Изменить расследование",
+)
+async def update_investigation(investigation_id: InvestigationId, payload: InvestigationUpdate):
+    """
+    Изменяет название или заметки дела без повторного сбора данных
+
+    Можно передать только одно поле или оба, null очищает значение
+    Корневой домен не изменяется - для другого домена создаётся новое дело
+    """
+    # exclude_unset отличает отсутствующее поле от null, который очищает значение
+    return await investigations.update_investigation(investigation_id, payload.model_dump(exclude_unset=True))
+
+
+@router.delete(
+    "/{investigation_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=NOT_FOUND,
+    summary="Удалить расследование",
+)
+async def delete_investigation(investigation_id: InvestigationId) -> None:
+    """
+    Удаляет дело, его рёбра, принадлежность сущностей и историю сбора
+
+    Общие сущности и данные других расследований остаются в БД
+    """
+    await investigations.delete_investigation(investigation_id)
+
+
+@router.post(
+    "/{investigation_id}/sources/{source}/retry",
+    response_model=RetryResponse,
+    response_model_exclude_none=True,
+    responses=NOT_FOUND,
+    summary="Повторить запрос к источнику",
+)
+async def retry_source(investigation_id: InvestigationId, source: Source):
+    """
+    Повторяет сбор одного источника и дополняет сохранённый граф
+
+    Домен определяется по id дела, независимо от значения на клиенте
+    При отказе внешнего источника возвращает data.ok=false и сохраняет статус попытки
+    HTTP-проверка зависит от данных crt.sh - записываются оба результата
+    Возвращает обновлённый статус дела, последние статусы всех источников и id запуска
+    """
+    return await retry_investigation_source(investigation_id, source)

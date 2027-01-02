@@ -1,3 +1,4 @@
+import './App.css';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CanvasApi, FocusRequest } from './components/GraphCanvas';
 import { GraphCanvas } from './components/GraphCanvas';
@@ -21,9 +22,9 @@ const drawerBtn: React.CSSProperties = {
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',
-  borderRadius: 10,
+  borderRadius: 3,
   border: `1px solid ${THEME.border}`,
-  background: 'rgba(21,26,33,0.92)',
+  background: THEME.panel,
   color: '#aab4c3',
   cursor: 'pointer',
   zIndex: 6,
@@ -42,7 +43,7 @@ function mergeExpanded(prev: Set<string>, oldModel: Model, next: Model): Set<str
 }
 
 export default function App() {
-  const { raw, graphKey, domain: loadedDomain, status, retrying, start, loadDemo, retry, openInvestigation } = useGraphData();
+  const { raw, graphKey, domain: loadedDomain, status, retrying, isDemo, start, loadDemo, retry, openInvestigation } = useGraphData();
   const [view, setView] = useState<'graph' | 'board'>('graph');
   const pendingEvidence = useRef<string | null>(null);
   const [mode, setMode] = useState<LayoutMode>('tree');
@@ -64,7 +65,9 @@ export default function App() {
   if (prevKey !== graphKey) {
     setPrevKey(graphKey);
     setPrevModel(model);
-    setExpanded(defaultExpanded(model));
+    const next = defaultExpanded(model);
+    if (isDemo) model.nodes.forEach((n) => { if (n.kind === "group" && n.depth === 1 && n.count <= 14) next.add(n.id); });
+    setExpanded(next);
     setSelectedId(null);
     setFocus(null);
   } else if (prevModel !== model) {
@@ -91,8 +94,8 @@ export default function App() {
   /* клик по узлу в графе: подсветить связи, повторный клик снимает подсветку */
   const handleNodeClick = useCallback((id: string) => {
     setSelectedId((prev) => (prev === id ? null : id));
-    if (model.shared.has(id)) setRightOpen(true);
-  }, [model]);
+    setRightOpen(true);
+  }, []);
 
   const handleBackgroundClick = useCallback(() => setSelectedId(null), []);
 
@@ -114,7 +117,7 @@ export default function App() {
         return next;
       });
       setSelectedId(id);
-      if (model.shared.has(id)) setRightOpen(true);
+      setRightOpen(true);
       setFocus({ id, n: Date.now() });
     },
     [model]
@@ -142,8 +145,8 @@ export default function App() {
 
   /* открытие дела с доски и переход к общей сущности */
   const handleOpenInvestigation = useCallback(
-    async (item: InvestigationItem, evidence?: string) => {
-      const res = await openInvestigation(item);
+    async (item: InvestigationItem, evidence?: string, demo = false) => {
+      const res = await openInvestigation(item, demo);
       if (res.ok) {
         pendingEvidence.current = evidence ?? null;
         setView('graph');
@@ -159,6 +162,7 @@ export default function App() {
   );
 
   const empty = model.nodes.size === 0;
+  const nodeCount = [...model.byGroup.values()].reduce((sum, ids) => sum + ids.length, 0);
 
   const drawer = (open: boolean, width: number, side: 'left' | 'right'): React.CSSProperties => ({
     width: open ? width : 0,
@@ -171,7 +175,7 @@ export default function App() {
   });
 
   return (
-    <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, display: 'flex', flexDirection: 'column', background: THEME.bg, fontFamily: FONT }}>
+    <div className="nodin-app" style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, display: 'flex', flexDirection: 'column', background: THEME.bg, fontFamily: FONT }}>
       <style>{`
         *::-webkit-scrollbar { width: 8px; height: 8px }
         *::-webkit-scrollbar-thumb { background: #2a323d; border-radius: 4px }
@@ -180,14 +184,14 @@ export default function App() {
       `}</style>
 
       <nav style={{ display: 'flex', alignItems: 'center', gap: 6, height: 44, flexShrink: 0, padding: '0 12px', borderBottom: `1px solid ${THEME.border}`, background: THEME.panel, color: THEME.text }}>
-        <span style={{ fontSize: 13, fontWeight: 700, letterSpacing: '0.12em', marginRight: 18, color: THEME.accent }}>LAIN //</span>
+        <span className="nodin-brand" style={{ fontSize: 14, fontWeight: 700, letterSpacing: '0.12em', marginRight: 18, color: THEME.accent }}>NODIN //</span>
         {([['graph', 'Расследование'], ['board', 'Доска дел']] as const).map(([id, label]) => (
           <button key={id} onClick={() => setView(id)} aria-pressed={view === id}
             style={{ height: 32, padding: '0 12px', background: view === id ? THEME.raised : 'transparent', border: `1px solid ${view === id ? THEME.border : 'transparent'}`, borderBottomColor: view === id ? THEME.thread : 'transparent', color: view === id ? THEME.text : THEME.muted, font: `12px ${FONT}`, cursor: 'pointer' }}>
             {view === id ? '[*]' : '[ ]'} {label}
           </button>
         ))}
-        <span style={{ marginLeft: 'auto', color: THEME.muted, fontSize: 11, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{loadedDomain}</span>
+        <span style={{ marginLeft: 'auto', color: THEME.muted, fontSize: 11, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{isDemo && <span style={{ color: THEME.accent, marginRight: 10 }}>[DEMO]</span>}{loadedDomain}</span>
       </nav>
       <div style={{ position: 'relative', display: 'flex', flex: 1, minHeight: 0 }}>
 
@@ -197,9 +201,10 @@ export default function App() {
           <LeftPanel
             onHide={() => setLeftOpen(false)}
             onStart={start}
-            onDemo={loadDemo}
+            onDemo={() => { loadDemo(); setMode("cloud"); setRightOpen(false); }}
             status={status}
             sources={sources}
+            investigationStatus={raw?.meta?.investigationStatus}
             retrying={retrying}
             onRetry={(source) => void retry(source)}
             model={model}
@@ -213,6 +218,7 @@ export default function App() {
       {/* холст */}
       <main aria-hidden={view === 'board'} style={{ position: 'relative', flex: 1, minWidth: 0, opacity: view === 'board' ? 0 : 1, transform: view === 'board' ? 'scale(0.985)' : 'scale(1)', transition: 'opacity 0.28s ease, transform 0.28s ease', pointerEvents: view === 'board' ? 'none' : 'auto' }}>
         <GraphCanvas
+          active={view === "graph"}
           model={model}
           expanded={expanded}
           selectedId={selectedId}
@@ -269,12 +275,13 @@ export default function App() {
           </div>
         )}
 
-        {!!model.connections.length && (
-          <div style={{ position: 'absolute', bottom: 14, left: 12, zIndex: 5, display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', padding: '7px 10px', color: THEME.muted, fontSize: 11, border: `1px solid ${THEME.border}`, background: THEME.panel }}>
-            <span style={{ color: THEME.thread }}>●----●</span>
-            <span>{model.shared.size} общих сущностей</span>
+        {!empty && (
+          <div style={{ position: 'absolute', bottom: 14, left: 12, zIndex: 5, display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', padding: '7px 10px', color: THEME.muted, fontSize: 11, border: `1px solid ${THEME.border}`, background: THEME.panel, maxWidth: "calc(100% - 24px)" }}>
+            <span style={{ color: THEME.accent }}>[{nodeCount} объектов]</span>
+            <span>{visible.size} на графе</span>
+            {!!model.connections.length && <span style={{ color: THEME.thread }}>●----● {model.shared.size} общих</span>}
             <button onClick={() => reveal(model.primary)} style={{ border: 0, padding: 0, background: 'transparent', color: THEME.accent, font: 'inherit', cursor: 'pointer' }}>[ к домену ]</button>
-            <button onClick={() => { const id = model.shared.keys().next().value; if (id) reveal(id); }} style={{ border: 0, padding: 0, background: 'transparent', color: THEME.thread, font: 'inherit', cursor: 'pointer' }}>[ к связям ]</button>
+            {!!model.shared.size && <button onClick={() => { const id = model.shared.keys().next().value; if (id) reveal(id); }} style={{ border: 0, padding: 0, background: 'transparent', color: THEME.thread, font: 'inherit', cursor: 'pointer' }}>[ к связям ]</button>}
           </div>
         )}
       </main>
@@ -282,10 +289,10 @@ export default function App() {
       {/* правое выдвижное меню */}
       <aside aria-hidden={view === 'board'} style={{ ...drawer(rightOpen, RIGHT_W, 'right'), visibility: view === 'board' ? 'hidden' : 'visible' }}>
         <div style={{ width: RIGHT_W, height: '100%' }}>
-          <RightPanel model={model} visible={visible} selectedId={selectedId} onPick={reveal} onRevealConnections={revealConnections} expanded={expanded} onHide={() => setRightOpen(false)} />
+          <RightPanel model={model} visible={visible} selectedId={selectedId} onPick={reveal} onRevealConnections={revealConnections} expanded={expanded} onHide={() => setRightOpen(false)} onOpenCase={(item) => void handleOpenInvestigation(item)} />
         </div>
       </aside>
-      <CaseBoard visible={view === 'board'} currentId={raw?.meta?.investigationId} onNew={() => { setView('graph'); setLeftOpen(true); }} onOpen={handleOpenInvestigation} />
+      <CaseBoard visible={view === 'board'} demoGraph={isDemo ? raw : null} currentId={raw?.meta?.investigationId} onNew={() => { setView('graph'); setLeftOpen(true); }} onOpen={handleOpenInvestigation} />
       <Toast message={notice} />
       </div>
     </div>

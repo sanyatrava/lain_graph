@@ -1,16 +1,15 @@
-"""Сценарий DNS discovery: запускает сборщики и возвращает прежний graph response."""
+"""Полный сбор и сохранение расследования"""
 
 from __future__ import annotations
 
 import asyncio
-import ipaddress
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
-from rich.console import Console
-
+from services.errors import InvestigationNotFound
 from services.graph import GraphBuilder
+from services.investigation_status import calculate_investigation_status
 from services.repository.uow import UnitOfWork
 
 from .crtsh import discover_subdomains
@@ -18,42 +17,16 @@ from .dns_records import discover_dns
 from .graph import build_dns_graph
 from .mail import discover_mail
 
-console = Console()
-
-def _collect_ips(*payloads: dict[str, Any]) -> list[str]:
-    """Собирает только одиночные IP-адреса"""
-    ips: set[str] = set()
-
-    def add(value: str) -> None:
-        try:
-            ips.add(str(ipaddress.ip_address(value)))
-        except ValueError:
-            return
-
-    for payload in payloads:
-        for record_type in ("A", "AAAA"):
-            for value in payload.get("records", {}).get(record_type, []):
-                add(value)
-
-        for key in ("nameservers", "mx"):
-            for item in payload.get(key, []):
-                for value in item.get("ips", []):
-                    add(value)
-
-        for item in payload.get("resolved", []):
-            for value in item.get("ips", []):
-                add(value)
-
-    return sorted(ips)
-
-
 async def _enrich_with_http_probe(
     graph: GraphBuilder,
     domain: str,
     subdomain_data: dict[str, Any],
 ) -> dict[str, Any]:
-    """Проверяет доступность valid-поддоменов и проставляет им group: subdomain / redirect / dev."""
+    """Проверяет доступность valid-поддоменов и сохраняет отдельные причины ответа"""
     t_start = time.perf_counter()
+
+    if subdomain_data.get("source", {}).get("ok") is False:
+        return {"ok": False, "message": "Не удалось получить полный список поддоменов из crt.sh", "ms": 0}
 
     valid_records = [
         r for r in subdomain_data.get("resolved", [])
@@ -68,52 +41,40 @@ async def _enrich_with_http_probe(
         domains_to_check = [r["domain"] for r in valid_records]
         probe_map = await asyncio.wait_for(probe_subdomains(domains_to_check), timeout=25)
 
+        if any(domain not in probe_map for domain in domains_to_check):
+            return {"ok": False, "message": "Не все HTTP-проверки вернули результат", "ms": 0}
+
         for record in valid_records:
             sub = record["domain"]
             info = probe_map.get(sub, {})
             ips_str = ", ".join(record.get("ips", []))
             status = info.get("status")
 
-            # 1. Редиректы (301, 302, 307, 308) -> группа "redirect"
+            group = info.get("group", "http_error")
             if status == "redirect":
-                target_url = info.get("redirect_to", "")
-                graph.update_node(
-                    sub,
-                    group="redirect",
-                    title=f"Редирект ({info.get('code')}) → {target_url}. IP: {ips_str}",
-                    details={
-                        "http_status": "redirect",
-                        "http_code": info.get("code"),
-                        "redirect_to": target_url,
-                    },
-                )
-
-            # 2. Публичные активные сервисы (200 OK) -> группа "subdomain"
-            elif info.get("access") == "public":
-                page_title = f" — {info['title']}" if info.get("title") else ""
-                graph.update_node(
-                    sub,
-                    group="subdomain",
-                    title=f"Активный сервис ({info.get('code')}){page_title}. IP: {ips_str}",
-                    details={
-                        "http_status": status,
-                        "http_code": info.get("code"),
-                        "page_title": info.get("title"),
-                    },
-                )
-
-            # Закрытые / таймауты / TLS EOF / 401 / 403 -> группа "dev"
+                title = f"Редирект ({info.get('code')}) -> {info.get('redirect_to', '')}. IP: {ips_str}"
+            elif group == "subdomain":
+                page_title = f" - {info['title']}" if info.get("title") else ""
+                title = f"Активный сервис ({info.get('code')}){page_title}. IP: {ips_str}"
+            elif group == "restricted":
+                title = f"Доступ ограничен ({info.get('code')}). IP: {ips_str}"
+            elif group == "tls_error":
+                title = f"Ошибка TLS ({info.get('code')}). IP: {ips_str}"
+            elif group == "unreachable":
+                title = f"Сервис недоступен ({info.get('code')}). IP: {ips_str}"
             else:
-                reason = f"{status} ({info.get('code')})" if info else "closed"
-                graph.update_node(
-                    sub,
-                    group="dev",
-                    title=f"Закрытый контур / для разработчиков [{reason}]. IP: {ips_str}",
-                    details={
-                        "http_status": status,
-                        "http_code": info.get("code"),
-                    },
-                )
+                title = f"HTTP-ошибка ({info.get('code')}). IP: {ips_str}"
+            graph.update_node(
+                sub,
+                group=group,
+                title=title,
+                details={
+                    "http_status": status,
+                    "http_code": info.get("code"),
+                    "redirect_to": info.get("redirect_to"),
+                    "page_title": info.get("title"),
+                },
+            )
 
         return {
             "ok": True,
@@ -126,23 +87,20 @@ async def _enrich_with_http_probe(
         return {"ok": False, "message": f"{type(exc).__name__}: {exc}", "ms": 0}
 
 
-
-
-
 def _build_meta(
     dns_data: dict[str, Any],
+    mail_data: dict[str, Any],
     subdomain_data: dict[str, Any],
     errors: dict[str, str],
     ripe_status: dict[str, Any],
-    graph: Any,
+    graph: GraphBuilder,
     ips: set[str] | list[str],
     t0: float,
     probe_http: dict[str, Any],
-    investigation_id: int,
-    run_id: int,
 ) -> dict[str, Any]:
     dns_errors = dns_data.get("errors", {})
-    
+    mail_errors = mail_data.get("errors", {})
+
     sources = {
         "dns": {
             "ok": not bool(dns_errors),
@@ -150,8 +108,8 @@ def _build_meta(
             "ms": int((time.perf_counter() - t0) * 1000),
         },
         "mail": {
-            "ok": "mail" not in errors,
-            "message": errors.get("mail"),
+            "ok": "mail" not in errors and not bool(mail_errors),
+            "message": errors.get("mail") or "; ".join(mail_errors.values()) or None,
             "ms": int((time.perf_counter() - t0) * 1000),
         },
         "crt.sh": subdomain_data.get(
@@ -169,14 +127,13 @@ def _build_meta(
 
     return {
         "sources": sources,
+        "investigation_status": calculate_investigation_status(sources),
         "counts": {
             "entities": len(graph.nodes),
             "relationships": len(graph.links),
             "ips": len(ips),
         },
     }
-
-
 
 
 async def _enrich_with_ripe(graph, ips: list[str]) -> dict[str, Any]:
@@ -189,14 +146,13 @@ async def _enrich_with_ripe(graph, ips: list[str]) -> dict[str, Any]:
         from .ip_info import build_ip_graph, enrich_ips
 
         data = await asyncio.wait_for(enrich_ips(ips), timeout=30)
-        console.print(data)
         build_ip_graph(data, graph.add_node, graph.add_link, graph.update_node)
 
         errors = data.get("errors") or []
         return {
             "ok": not bool(errors),
             "message": f"{len(errors)} из {data.get('calls', 0)} запросов не удались" if errors else None,
-            "ms": data.get("ms", "Не удалось посчитать (enrich)"),
+            "ms": data.get("ms", 0),
         }
     except TimeoutError:
         return {"ok": False, "message": "таймаут 30 с", "ms": 0}
@@ -205,31 +161,41 @@ async def _enrich_with_ripe(graph, ips: list[str]) -> dict[str, Any]:
 
 
 async def investigate_domain(domain: str) -> dict[str, Any]:
+    """Собирает данные, строит граф и сохраняет новое расследование"""
     domain = domain.strip().lower().rstrip(".")
     if not domain:
         raise ValueError("domain не должен быть пустым")
+
     t0 = time.perf_counter()
+    started_at = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    # Резервируем дело до внешних запросов - UNIQUE исключает параллельный сбор дубликатов
+    # Если процесс прервётся, останется незавершённое дело с корневой нодой
+    async with UnitOfWork() as uow:
+        root_entity_id = await uow.entity.ensure_root(domain)
+        investigation_id = await uow.investigation.create(root_entity_id)
+        await uow.investigation.attach_entities(investigation_id, [root_entity_id], root_entity_id)
+        await uow.commit()
 
     # Независимые сборщики выполняются параллельно
-    # тут мы получаем информацию по расследованию
-    results = await asyncio.gather(
+    # return_exceptions позволяет продолжить сбор при отказе одного источника
+    dns_data, mail_data, subdomain_data = await asyncio.gather(
         discover_dns(domain),
         discover_mail(domain),
         discover_subdomains(domain),
         return_exceptions=True,
     )
 
-    started_at = datetime.utcnow()
-    
-    # здесь распарсиваем результаты
-    dns_data, mail_data, subdomain_data = results
+    for result in (dns_data, mail_data, subdomain_data):
+        if isinstance(result, asyncio.CancelledError):
+            raise result
+
     errors: dict[str, str] = {}
 
-    
-    # проверяем на ошибки
+    # Вместо результата упавшего источника используем пустую структуру
     if isinstance(dns_data, Exception):
         errors["dns"] = f"{type(dns_data).__name__}: {dns_data}"
-        dns_data = {"domain": domain, "records": {}, "nameservers": [], "errors": errors}
+        dns_data = {"domain": domain, "records": {}, "nameservers": [], "errors": {"dns": errors["dns"]}}
 
     if isinstance(mail_data, Exception):
         errors["mail"] = f"{type(mail_data).__name__}: {mail_data}"
@@ -238,106 +204,65 @@ async def investigate_domain(domain: str) -> dict[str, Any]:
     if isinstance(subdomain_data, Exception):
         errors["crt.sh"] = f"{type(subdomain_data).__name__}: {subdomain_data}"
         subdomain_data = {
-            "resolved": [], "unresolved": [],
+            "resolved": [],
+            "unresolved": [],
             "source": {"ok": False, "message": errors["crt.sh"], "ms": 0},
         }
 
-    
-    # строим базовый граф 
-    
-    
-    graph = build_dns_graph(domain, dns_data, mail_data, subdomain_data, )
-    
-    # 'w' — режим перезаписи (если файла нет, он создастся; если есть — очистится)
-    # with open('example.txt', 'w', encoding='utf-8') as file:
-    #     file.write(f"{graph.nodes}\n")
-    #     file.write(f"{graph.links}")
-
-    
-    # дополняем граф инфой из ripestat
+    # Обогащение происходит после базового DNS сбора, чтобы уже иметь IP и поддомены
+    graph = build_dns_graph(domain, dns_data, mail_data, subdomain_data)
     ips = [node["id"] for node in graph.nodes if node.get("group") == "ip"]
+
     ripe_status, probe_status = await asyncio.gather(
         _enrich_with_ripe(graph, ips),
         _enrich_with_http_probe(graph, domain, subdomain_data),
     )
 
-    
+    meta = _build_meta(
+        dns_data=dns_data,
+        mail_data=mail_data,
+        subdomain_data=subdomain_data,
+        errors=errors,
+        ripe_status=ripe_status,
+        graph=graph,
+        ips=ips,
+        t0=t0,
+        probe_http=probe_status,
+    )
 
-    try:
-        async with UnitOfWork() as uow:
-            
-            mapping = await uow.entity.insert_nodes(graph.nodes)
-            console.print(mapping)
-            console.print(domain)
-            root_entity_id = mapping[domain]
-            console.print(root_entity_id)
+    # Сетевые запросы уже закончились, открываем одну транзакцию для всего графа
+    async with UnitOfWork() as uow:
+        # Дело могли удалить или изменить во время сбора
+        current = await uow.investigation.get_by_id(investigation_id, for_update=True)
+        if current is None:
+            raise InvestigationNotFound("Расследование не найдено")
 
-            investigation_id = await uow.investigation.create(root_entity_id=root_entity_id)
-            console.print(investigation_id)
-            
-            
-            await uow.investigation.clear_investigation_graph(investigation_id)
-            
-            await uow.investigation.attach_entities(
-                investigation_id=investigation_id,
-                entity_ids=list(mapping.values()),
-                root_entity_id=root_entity_id,
-            )
+        mapping = await uow.entity.insert_nodes(graph.nodes)
 
-            run_id = await uow.discovery.create_run(
-                investigation_id=investigation_id,
-                started_at=started_at,
-            )
-            console.print(run_id)
-            
-            
-            meta = _build_meta(
-                dns_data=dns_data,
-                subdomain_data=subdomain_data,
-                errors=errors,
-                ripe_status=ripe_status,
-                graph=graph,
-                ips=ips,
-                t0=t0,
-                probe_http=probe_status,
-                investigation_id=investigation_id,
-                run_id=run_id,
-            )
-            
-            await uow.discovery.insert_source_results(
-                run_id=run_id,
-                sources_meta=meta["sources"],
-            )
+        await uow.investigation.attach_entities(
+            investigation_id=investigation_id,
+            entity_ids=list(mapping.values()),
+            root_entity_id=root_entity_id,
+        )
 
-            await uow.relationships.insert_links(graph.links, mapping, investigation_id)
-            
+        run_id = await uow.discovery.create_run(
+            investigation_id=investigation_id,
+            started_at=started_at,
+        )
 
-            
-            await uow.commit()
-            
-        meta["investigation_id"] = investigation_id
-        meta["run_id"] = run_id
-        
-    except Exception:
-        console.print_exception()
-        raise
-        
-        
-    return {
-            "nodes": graph.nodes,
-            "links": graph.links,
-            "meta": meta
-    }
+        await uow.discovery.insert_source_results(run_id=run_id, sources_meta=meta["sources"])
+        await uow.relationships.insert_links(graph.links, mapping, investigation_id)
+        await uow.investigation.set_status(investigation_id, meta["investigation_status"])
+
+        # Если любой запрос выше завершится ошибкой, UnitOfWork откатит все изменения
+        await uow.commit()
+
+    meta["investigation_id"] = investigation_id
+    meta["run_id"] = run_id
+
+    return {**graph.build(), "meta": meta}
 
 
-
-
-# Совместимость со старым названием функции.
 async def dns_discover_graph(domain: str) -> dict[str, Any]:
-    graph = await investigate_domain(domain)
-    console.print(graph)
-    return graph
-
-
-# Отдельный публичный сборщик DNS, если понадобится без графа.
-__all__ = ["discover_dns", "dns_discover_graph", "investigate_domain"]
+    """Совместимость со старым именем сценария полного сбора"""
+    return await investigate_domain(domain)

@@ -14,8 +14,10 @@ interface Props {
 
 /** Список групп: группу можно раскрыть, клик по узлу показывает его в графе */
 export function GroupsList({ model, visible, selectedId, onPick }: Props) {
-  const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
-  const rows = useRef(new Map<string, HTMLDivElement>());
+  const [openGroups, setOpenGroups] = useState<Set<string>>(new Set(["root"]));
+  const [query, setQuery] = useState("");
+  const [sharedOnly, setSharedOnly] = useState(false);
+  const rows = useRef(new Map<string, HTMLButtonElement>());
   const lastScrolled = useRef<string | null>(null);
 
   const groups = useMemo(() => {
@@ -33,6 +35,17 @@ export function GroupsList({ model, visible, selectedId, onPick }: Props) {
     }
     return list;
   }, [model]);
+
+  const search = query.trim().toLowerCase();
+  const shown = useMemo(() => groups.map((group) => ({
+    ...group, ids: group.ids.filter((id) => {
+      const n = model.nodes.get(id)!;
+      return (!sharedOnly || !!n.shared) && (!search || id.toLowerCase().includes(search) ||
+        n.label.toLowerCase().includes(search) || group.title.toLowerCase().includes(search));
+    }),
+  })).filter((g) => g.ids.length), [groups, model, search, sharedOnly]);
+  const filtered = !!search || sharedOnly;
+  const total = shown.reduce((sum, group) => sum + group.ids.length, 0);
 
   /* выбранный узел раскрывает свою группу и прокручивает список к себе */
   useEffect(() => {
@@ -70,28 +83,44 @@ export function GroupsList({ model, visible, selectedId, onPick }: Props) {
 
   return (
     <div style={{ fontFamily: FONT, fontSize: 13 }}>
-      <div style={title}>Найденные объекты</div>
+      <div style={{ ...title, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <span>Объекты</span><span style={{ color: THEME.text }}>{total}</span>
+      </div>
+      {groups.length > 0 && <div style={{ padding: '4px 12px 8px', display: 'grid', gap: 5 }}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 6, background: THEME.bg, border: '1px solid ' + THEME.border, padding: '0 7px', borderRadius: 3 }}>
+          <Icon name="search" color={THEME.muted} size={14} />
+          <input aria-label="Поиск объектов" placeholder="поиск по объектам" value={query} onChange={(e) => setQuery(e.target.value)}
+            style={{ background: 'transparent', border: 0, color: THEME.text, minWidth: 0, width: '100%', height: 30, font: '12px ' + FONT }} />
+          {query && <button title="Очистить фильтр" onClick={() => setQuery('')} style={{ border: 0, background: 'transparent', color: THEME.muted, cursor: 'pointer' }}>×</button>}
+        </label>
+        <button aria-pressed={sharedOnly} onClick={() => setSharedOnly((v) => !v)}
+          style={{ border: '1px solid ' + (sharedOnly ? THEME.thread : THEME.border), borderRadius: 3, background: sharedOnly ? '#28171e' : 'transparent', color: sharedOnly ? THEME.thread : THEME.muted, font: '11px ' + FONT, padding: 6, textAlign: 'left', cursor: 'pointer' }}>
+          {sharedOnly ? '[x]' : '[ ]'} Только общие [{model.shared.size}]
+        </button>
+      </div>}
 
       {groups.length === 0 && (
         <div style={{ padding: '4px 14px 16px', color: THEME.dim, lineHeight: 1.6 }}>
-          Введите домен и нажмите «Найти». Здесь появятся группы найденных объектов.
+          Начни расследование или открой демо
         </div>
       )}
 
       <div style={{ padding: '0 8px 12px' }}>
-        {groups.map((g) => {
-          const open = openGroups.has(g.id);
+        {filtered && shown.length === 0 && <div style={{ padding: 10, color: THEME.muted, fontSize: 12 }}>Нет совпадений</div>}
+        {shown.map((g) => {
+          const open = filtered || openGroups.has(g.id);
           return (
             <div key={g.id} style={{ marginBottom: 2 }}>
               <button
-                onClick={() => toggle(g.id)}
+                onClick={() => { if (!filtered) toggle(g.id); }}
+                aria-expanded={open}
                 style={{
                   width: '100%',
                   display: 'flex',
                   alignItems: 'center',
                   gap: 9,
-                  padding: '8px 10px',
-                  borderRadius: 8,
+                  padding: '7px 8px',
+                  borderRadius: 3,
                   border: 'none',
                   textAlign: 'left',
                   cursor: 'pointer',
@@ -102,7 +131,7 @@ export function GroupsList({ model, visible, selectedId, onPick }: Props) {
                 }}
               >
                 <Icon name={open ? 'chevronDown' : 'chevronRight'} size={14} color={THEME.muted} />
-                <span style={{ width: 10, height: 10, borderRadius: '50%', background: g.color, boxShadow: `0 0 8px ${g.color}`, flexShrink: 0 }} />
+                <span style={{ width: 10, height: 10, borderRadius: '50%', background: g.color, boxShadow: `0 0 5px ${g.color}55`, flexShrink: 0 }} />
                 <span style={{ flex: 1, fontWeight: 600 }}>{g.title}</span>
                 <span style={{ color: THEME.muted, fontSize: 12 }}>{g.ids.length}</span>
               </button>
@@ -115,7 +144,9 @@ export function GroupsList({ model, visible, selectedId, onPick }: Props) {
                     const active = id === selectedId;
                     const hidden = !visible.has(id);
                     return (
-                      <div
+                      <button
+                        className="nodin-entity-row"
+                        type="button"
                         key={id}
                         ref={(el) => {
                           if (el) rows.current.set(id, el);
@@ -128,18 +159,22 @@ export function GroupsList({ model, visible, selectedId, onPick }: Props) {
                           alignItems: 'center',
                           gap: 8,
                           padding: '6px 10px',
-                          borderRadius: 7,
+                          borderRadius: 3,
+                          border: 0,
+                          width: '100%',
+                          textAlign: 'left',
+                          font: '12px ' + FONT,
                           cursor: 'pointer',
                           background: active ? THEME.accentSoft : 'transparent',
                           boxShadow: active ? `inset 2px 0 0 ${THEME.accent}` : 'none',
-                          color: hidden ? THEME.muted : THEME.text,
+                          color: n.shared ? THEME.thread : hidden ? THEME.muted : THEME.text,
                         }}
                       >
                         <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           {cleanLabel(n.label)}
                         </span>
-                        {hidden && <span style={{ fontSize: 10.5, color: THEME.dim }}>скрыт</span>}
-                      </div>
+                        {n.shared ? <span style={{ fontSize: 10, color: THEME.thread }}>●{n.shared.length}</span> : hidden && <span style={{ fontSize: 10, color: THEME.dim }}>скрыт</span>}
+                      </button>
                     );
                   })}
                 </div>

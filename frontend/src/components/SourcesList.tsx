@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { sourceInfo, sourceOrder } from '../sources';
+import { SOURCES, sourceInfo, sourceOrder } from '../sources';
 import { FONT, THEME } from '../theme';
 import type { SourceStatus } from '../types';
 import { Icon } from './Icon';
 
 interface Props {
   sources: Record<string, SourceStatus>;
+  investigationStatus?: string;
   retrying: Set<string>;
   onRetry: (source: string) => void;
 }
@@ -20,18 +21,23 @@ function fmtMs(ms?: number): string {
 }
 
 /** Источники данных: по упавшему можно нажать и повторить только его */
-export function SourcesList({ sources, retrying, onRetry }: Props) {
-  const [open, setOpen] = useState(true);
-  const ids = Object.keys(sources).sort((a, b) => sourceOrder(a) - sourceOrder(b));
+export function SourcesList({ sources, investigationStatus, retrying, onRetry }: Props) {
+  const [open, setOpen] = useState(false);
+  // У прерванного дела может не быть сохранённых результатов - их тоже можно повторить
+  const ids = [...new Set([
+    ...Object.keys(sources),
+    ...(investigationStatus ? SOURCES.map((source) => source.id) : []),
+  ])].sort((a, b) => sourceOrder(a) - sourceOrder(b));
   if (ids.length === 0) return null;
 
-  const failed = ids.filter((id) => !sources[id].ok).length;
+  const failed = ids.filter((id) => !sources[id]?.ok).length;
   const okCount = ids.length - failed;
 
   return (
     <div style={{ padding: '10px 12px 4px', fontFamily: FONT }}>
       <button
         onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
         style={{
           width: '100%',
           display: 'flex',
@@ -56,10 +62,16 @@ export function SourcesList({ sources, retrying, onRetry }: Props) {
         </span>
       </button>
 
+      {investigationStatus && (
+        <div style={{ color: investigationStatus === 'completed' ? GREEN : AMBER, fontSize: 11.5, padding: '0 2px 8px' }}>
+          {investigationStatus === 'completed' ? '[ OK ] Дело завершено' : '[ ~ ] Дело не завершено'}
+        </div>
+      )}
+
       {open && (
         <div style={{ display: 'grid', gap: 6, paddingBottom: 6 }}>
           {ids.map((id) => {
-            const st = sources[id];
+            const st = sources[id] ?? { ok: false, message: 'Результат ещё не сохранён' };
             const info = sourceInfo(id);
             const busy = retrying.has(id);
             const bad = !st.ok && !busy;
@@ -71,7 +83,7 @@ export function SourcesList({ sources, retrying, onRetry }: Props) {
               alignItems: 'flex-start',
               gap: 10,
               padding: '9px 10px',
-              borderRadius: 10,
+              borderRadius: 3,
               textAlign: 'left',
               width: '100%',
               fontFamily: FONT,
@@ -106,7 +118,7 @@ export function SourcesList({ sources, retrying, onRetry }: Props) {
                     {ms && <span style={{ fontSize: 11, color: THEME.dim }}>{ms}</span>}
                   </span>
                   <span style={{ display: 'block', marginTop: 2, fontSize: 11.5, lineHeight: 1.45, color: bad ? RED : THEME.muted, wordBreak: 'break-word' }}>
-                    {busy ? 'Повторяем запрос…' : st.message ?? info.desc}
+                    {busy ? 'Повторяем запрос…' : st.message ?? info.desc}{id === 'ripestat' ? ' (необязательный)' : ''}
                   </span>
                 </span>
 
@@ -118,7 +130,7 @@ export function SourcesList({ sources, retrying, onRetry }: Props) {
                       gap: 5,
                       flexShrink: 0,
                       padding: '4px 9px',
-                      borderRadius: 7,
+                      borderRadius: 3,
                       fontSize: 11.5,
                       fontWeight: 600,
                       color: THEME.accent,

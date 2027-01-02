@@ -1,4 +1,4 @@
-"""Получение имён из Certificate Transparency через crt.sh."""
+"""Получение имён из Certificate Transparency через crt.sh"""
 
 from __future__ import annotations
 
@@ -65,7 +65,7 @@ async def fetch_crtsh(domain: str) -> tuple[list[dict[str, Any]], int, int, str]
     """Возвращает сырой JSON, HTTP status, время запроса и ошибку"""
     url = "https://crt.sh/"
     params = {"q": f"%.{domain}", "output": "json"}
-    headers = {"User-Agent": "LAIN/1.0", "Accept": "application/json"}
+    headers = {"User-Agent": "Nodin/1.0", "Accept": "application/json"}
     timeout = httpx.Timeout(CRTSH_TIMEOUT, connect=CRTSH_CONNECT_TIMEOUT)
     start = time.perf_counter()
     status_code = 0
@@ -110,7 +110,7 @@ async def discover_subdomains(domain: str) -> dict[str, Any]:
     """Получает CT-имена и отдельно проверяет их DNS-состояние"""
     data, status_code, request_ms, error = await fetch_crtsh(domain)
 
-    if status_code != 200:
+    if status_code != 200 or error:
         return {
             "domain": domain,
             "certificate_valid_names": [],
@@ -128,7 +128,10 @@ async def discover_subdomains(domain: str) -> dict[str, Any]:
 
     resolved = []
     unresolved = []
+    failed_checks = 0
     for check in checks:
+        if check.get("errors"):
+            failed_checks += 1
         record = {
             "domain": check["hostname"],
             "dns_status": check["dns_status"],
@@ -148,8 +151,8 @@ async def discover_subdomains(domain: str) -> dict[str, Any]:
         "resolved": resolved,
         "unresolved": unresolved,
         "source": {
-            "ok": True,
-            "message": None,
+            "ok": failed_checks == 0,
+            "message": f"DNS не ответил для {failed_checks} из {len(checks)} поддоменов" if failed_checks else None,
             "ms": request_ms,
             "records": len(data),
         },

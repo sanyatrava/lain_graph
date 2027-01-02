@@ -22,6 +22,7 @@ export const clamp = (v: number, a: number, b: number): number => Math.max(a, Ma
 export function fitCamera(b: Bounds, w: number, h: number, pad = 70): Camera {
   const bw = Math.max(1, b.maxX - b.minX);
   const bh = Math.max(1, b.maxY - b.minY);
+  pad = Math.min(pad, Math.max(12, Math.min(w, h) * 0.13));
   const k = clamp(Math.min((w - pad * 2) / bw, (h - pad * 2) / bh, 1.4), MIN_ZOOM, MAX_ZOOM);
   return { k, x: w / 2 - ((b.minX + b.maxX) / 2) * k, y: h / 2 - ((b.minY + b.maxY) / 2) * k };
 }

@@ -13,7 +13,7 @@ export interface SourceInfo {
 export const SOURCES: SourceInfo[] = [
   { id: 'dns', title: 'DNS', desc: 'A, AAAA, NS, CNAME и TXT-записи домена', retryPath: 'dns' },
   { id: 'mail', title: 'Почта', desc: 'MX-серверы и политика SPF', retryPath: 'mail' },
-  { id: 'crt.sh', title: 'crt.sh', desc: 'Поддомены из сертификатов', retryPath: 'crtsh' },
+  { id: 'crt.sh', title: 'crt.sh', desc: 'Поддомены из сертификатов', retryPath: 'crt.sh' },
   { id: 'probe_http', title: 'HTTP-проверка', desc: 'Какие поддомены открыты, редиректят или закрыты', retryPath: 'probe_http' },
   { id: 'ripestat', title: 'RIPEstat', desc: 'Сети, ASN, апстримы и геолокация IP', retryPath: 'ripestat' },
 ];

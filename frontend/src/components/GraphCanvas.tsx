@@ -22,6 +22,7 @@ export interface FocusRequest {
 }
 
 interface Props {
+  active: boolean;
   model: Model;
   expanded: Set<string>;
   selectedId: string | null;
@@ -57,11 +58,15 @@ interface CanvasState {
   press: { sx: number; sy: number; camX: number; camY: number; lx: number; ly: number; moved: boolean } | null;
   userMoved: boolean;
   centered: boolean;
-  fitTimer: number | null;
 }
 
 function animateTo(s: CanvasState, to: Camera, dur: number): void {
-  s.anim = { from: { ...s.cam }, to, t0: performance.now(), dur };
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    s.cam = { ...to };
+    s.anim = null;
+  } else {
+    s.anim = { from: { ...s.cam }, to, t0: performance.now(), dur };
+  }
   s.dirty = true;
 }
 
@@ -70,20 +75,14 @@ function fitNow(s: CanvasState): void {
   animateTo(s, fitCamera(s.layout.bounds, s.w, s.h), 360);
 }
 
-function scheduleFit(s: CanvasState, ms: number): void {
-  if (s.fitTimer !== null) window.clearTimeout(s.fitTimer);
-  s.fitTimer = window.setTimeout(() => {
-    s.fitTimer = null;
-    if (!s.userMoved) fitNow(s);
-  }, ms);
-}
-
 function pick(s: CanvasState, sx: number, sy: number): Hit | null {
   if (!s.layout) return null;
   const { cam } = s;
   const wx = (sx - cam.x) / cam.k;
   const wy = (sy - cam.y) / cam.k;
   const list = [...s.scene.nodes.values()];
+  let nearest: Hit | null = null;
+  let distance = Infinity;
 
   for (let i = list.length - 1; i >= 0; i--) {
     const r = list[i];
@@ -97,16 +96,25 @@ function pick(s: CanvasState, sx: number, sy: number): Hit | null {
       if (Math.abs(wx - r.x) <= m.w / 2 + pad && Math.abs(wy - r.y) <= m.h / 2 + pad) return { id: r.id, badge: n.children.length > 0 && wx > r.x + m.w / 2 - 25 };
       continue;
     }
-    if (n.children.length > 0) {
+    if (n.children.length > 0 && (s.mode === 'tree' || (n.kind !== 'group' && (cam.k >= 0.55 || s.hover === r.id)))) {
       const bc = badgeCenter(r, m);
-      if (Math.hypot(wx - bc.x, wy - bc.y) <= Math.max(6, 9 / cam.k)) return { id: r.id, badge: true };
+      const d = Math.hypot(wx - bc.x, wy - bc.y);
+      if (d <= Math.max(6, 9 / cam.k) && d < distance) {
+        nearest = { id: r.id, badge: true };
+        distance = d;
+      }
     }
-    if (Math.hypot(wx - r.x, wy - r.y) <= Math.max(m.r + 2, 8 / cam.k)) return { id: r.id, badge: false };
+    const d = Math.hypot(wx - r.x, wy - r.y);
+    if (d <= Math.max(m.r + 2, 8 / cam.k) && d < distance) {
+      nearest = { id: r.id, badge: false };
+      distance = d;
+    }
   }
-  return null;
+  return nearest;
 }
 
 export function GraphCanvas({
+  active,
   model,
   expanded,
   selectedId,
@@ -123,8 +131,8 @@ export function GraphCanvas({
   const st = useRef<CanvasState | null>(null);
 
   // актуальные свойства для обработчиков событий
-  const P = useRef({ onNodeClick, onToggle, onBackgroundClick, selectedId, model, expanded, mode });
-  P.current = { onNodeClick, onToggle, onBackgroundClick, selectedId, model, expanded, mode };
+  const P = useRef({ active, onNodeClick, onToggle, onBackgroundClick, selectedId, model, expanded, mode });
+  P.current = { active, onNodeClick, onToggle, onBackgroundClick, selectedId, model, expanded, mode };
 
   /* ───── инициализация: холст, события, цикл отрисовки ───── */
   useEffect(() => {
@@ -151,7 +159,6 @@ export function GraphCanvas({
       press: null,
       userMoved: false,
       centered: false,
-      fitTimer: null,
     };
     st.current = s;
 
@@ -159,17 +166,24 @@ export function GraphCanvas({
 
     const resize = () => {
       const r = wrap.getBoundingClientRect();
+      const oldW = s.w, oldH = s.h;
       s.dpr = Math.min(window.devicePixelRatio || 1, 2);
       s.w = r.width;
       s.h = r.height;
-      canvas.width = Math.max(1, Math.floor(r.width * s.dpr));
-      canvas.height = Math.max(1, Math.floor(r.height * s.dpr));
+      const bw = Math.max(1, Math.floor(r.width * s.dpr));
+      const bh = Math.max(1, Math.floor(r.height * s.dpr));
+      if (canvas.width !== bw) canvas.width = bw;
+      if (canvas.height !== bh) canvas.height = bh;
       canvas.style.width = `${r.width}px`;
       canvas.style.height = `${r.height}px`;
       if (!s.centered && r.width > 0) {
         s.cam.x = r.width / 2;
         s.cam.y = r.height / 3;
         s.centered = true;
+      } else if (s.centered) {
+        const dx = (r.width - oldW) / 2, dy = (r.height - oldH) / 2;
+        s.cam.x += dx; s.cam.y += dy;
+        if (s.anim) { s.anim.from.x += dx; s.anim.from.y += dy; s.anim.to.x += dx; s.anim.to.y += dy; }
       }
       s.dirty = true;
       draw();
@@ -300,12 +314,14 @@ export function GraphCanvas({
     let raf = 0;
     const loop = () => {
       raf = requestAnimationFrame(loop);
-      const moving = s.scene.step(performance.now());
+      if (!P.current.active) return;
+      const time = performance.now();
+      const moving = s.scene.step(time);
 
       let camActive = false;
       if (s.anim) {
         const a = s.anim;
-        const t = Math.min(1, (performance.now() - a.t0) / a.dur);
+        const t = Math.min(1, (time - a.t0) / a.dur);
         const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
         s.cam.k = a.from.k + (a.to.k - a.from.k) * e;
         s.cam.x = a.from.x + (a.to.x - a.from.x) * e;
@@ -324,7 +340,7 @@ export function GraphCanvas({
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
-      if (s.fitTimer !== null) window.clearTimeout(s.fitTimer);
+      s.scene.clear();
       canvas.removeEventListener('pointerdown', onDown);
       canvas.removeEventListener('pointermove', onMove);
       canvas.removeEventListener('pointerup', onUp);
@@ -358,14 +374,17 @@ export function GraphCanvas({
       return;
     }
 
+    const before = s.layout?.visible.size ?? 0;
     const layout = computeLayout(model, expanded, mode, s.metrics);
     s.layout = layout;
-    s.scene.retarget(model, layout, mode === 'cloud');
+    s.scene.retarget(model, layout, mode === 'cloud', window.matchMedia("(prefers-reduced-motion: reduce)").matches);
     s.dirty = true;
 
     if (reset || modeChanged) {
       s.userMoved = false;
-      scheduleFit(s, reset ? 180 : 260);
+      fitNow(s);
+    } else if (!s.userMoved && Math.abs(before - layout.visible.size) > 8) {
+      fitNow(s);
     }
   }, [model, expanded, mode, graphKey]);
 
@@ -378,13 +397,13 @@ export function GraphCanvas({
   /* ───── перерисовка при смене выделения ───── */
   useEffect(() => {
     if (st.current) st.current.dirty = true;
-  }, [selectedId]);
+  }, [selectedId, active]);
 
   const wrap: React.CSSProperties = { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, background: THEME.canvas };
 
   return (
     <div ref={wrapRef} style={wrap}>
-      <canvas ref={canvasRef} style={{ display: 'block', cursor: 'grab', touchAction: 'none' }} />
+      <canvas ref={canvasRef} aria-label="Интерактивный граф расследований" style={{ display: 'block', cursor: 'grab', touchAction: 'none' }} />
     </div>
   );
 }

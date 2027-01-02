@@ -2,7 +2,6 @@ import { sourceInfo } from './sources';
 import type { GraphMeta, GraphPatch, RawGraph, RawLink, RawNode, SavedCase, SourceStatus } from './types';
 
 export const API_BASE = '/api';
-export const API_URL = `${API_BASE}/dns-graph`;
 
 /* ───────────── Приведение ответа бэка к типам фронта ───────────── */
 
@@ -35,6 +34,8 @@ function normalizeCases(value: unknown): SavedCase[] | undefined {
       createdAt: typeof item.created_at === 'string' ? item.created_at : '',
       updatedAt: typeof item.updated_at === 'string' ? item.updated_at : undefined,
       entities: typeof item.entities_count === 'number' ? item.entities_count : undefined,
+      title: typeof item.title === 'string' ? item.title : undefined,
+      notes: typeof item.notes === 'string' ? item.notes : undefined,
     }];
   });
 }
@@ -96,6 +97,7 @@ export function normalizeMeta(meta: unknown): GraphMeta | undefined {
     }
   }
   if (typeof meta.investigation_id === 'number') investigationId = meta.investigation_id;
+  if (typeof meta.run_id === 'number') runId = meta.run_id;
 
   let counts: GraphMeta['counts'];
   if (isRec(meta.counts)) {
@@ -106,7 +108,8 @@ export function normalizeMeta(meta: unknown): GraphMeta | undefined {
       ips: typeof c.ips === 'number' ? c.ips : 0,
     };
   }
-  return { sources, counts, investigationId, runId, cases: normalizeCases(meta.cases) };
+  const investigationStatus = typeof meta.investigation_status === 'string' ? meta.investigation_status : undefined;
+  return { sources, counts, investigationId, runId, investigationStatus, cases: normalizeCases(meta.cases) };
 }
 
 export function describeError(e: unknown, timedOut: boolean, timeoutSec: number): string {
@@ -136,39 +139,21 @@ export function normalizeGraphPayload(payload: unknown): RawGraph {
 
 /* ───────────── Запросы ───────────── */
 
-export async function fetchGraph(domain: string, signal: AbortSignal): Promise<RawGraph> {
-  const response = await fetch(`${API_URL}?domain=${encodeURIComponent(domain)}`, { signal });
-  const body = await readJson(response);
-
-  if (!response.ok) {
-    const detail = typeof body.detail === 'string' ? `: ${body.detail}` : '';
-    throw new Error(`Бэкенд ответил HTTP ${response.status}${detail}`);
-  }
-  // бэк отдаёт ошибки со статусом 200 и полем error
-  if (typeof body.error === 'string' && body.error) throw new Error(body.error);
-  return normalizeGraphPayload(body);
-}
-
-/**
- * Повторная попытка одного источника через общий эндпоинт GET /api/retry/{path}
- * Ответ: { nodes, links, data }, где data это статус HTTP-проверки (если она выполнялась).
- */
+/** Повтор источника для сохранённого дела через POST */
 export async function retrySource(
   source: string,
-  domain: string,
   investigationId: number | undefined,
   signal: AbortSignal
 ): Promise<GraphPatch> {
   const path = sourceInfo(source).retryPath;
   if (investigationId === undefined) {
-    throw new Error('У графа нет investigation_id: расследование не сохранено на бэке.');
+    throw new Error('У графа нет investigation_id: расследование не сохранено на бэке');
   }
 
-  const url = `${API_BASE}/retry/${path}?domain=${encodeURIComponent(domain)}&investigation_id=${investigationId}`;
-  const response = await fetch(url, { signal });
+  const url = `${API_BASE}/investigations/${investigationId}/sources/${encodeURIComponent(path)}/retry`;
+  const response = await fetch(url, { method: 'POST', signal });
   const body = await readJson(response);
 
-  if (response.status === 404) throw new Error(`Источник ${sourceInfo(source).title} пока не поддерживает повторный запрос`);
   if (!response.ok) {
     const detail = typeof body.detail === 'string' ? `: ${body.detail}` : '';
     throw new Error(`Бэкенд ответил HTTP ${response.status}${detail}`);
@@ -179,6 +164,9 @@ export async function retrySource(
     nodes: normalizeNodes(body.nodes),
     links: normalizeLinks(body.links),
     status: normalizeStatus(body.data) ?? undefined,
-    probe: source === 'crt.sh' ? normalizeStatus(body.probe) ?? undefined : undefined,
+    probe: normalizeStatus(body.probe) ?? undefined,
+    investigationStatus: typeof body.investigation_status === 'string' ? body.investigation_status : undefined,
+    runId: typeof body.run_id === 'number' ? body.run_id : undefined,
+    sources: isRec(body.sources) ? normalizeMeta({ sources: body.sources })?.sources : undefined,
   };
 }

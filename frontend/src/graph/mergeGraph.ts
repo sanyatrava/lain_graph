@@ -46,10 +46,7 @@ export function withSourceStatus(graph: RawGraph, source: string, status: Source
   return { ...graph, meta: { ...meta, sources: { ...meta.sources, [source]: status } } };
 }
 
-/**
- * Применяет результат повторной попытки источника: вливает данные и обновляет статусы.
- * Для crt.sh пустой ответ (только корень) считается неудачей.
- */
+/** Добавляет данные повтора и использует сохранённый бэкендом статус дела */
 export function applyRetry(
   base: RawGraph,
   source: string,
@@ -58,20 +55,30 @@ export function applyRetry(
   protectedId: string
 ): RawGraph {
   let next = mergeGraph(base, patch, protectedId);
+  const meta = next.meta ?? emptyMeta();
 
-  const empty = source === 'crt.sh' && patch.nodes.filter((n) => n.id !== protectedId).length === 0;
+  // Ответы параллельных повторов могут прийти не по порядку
+  // Новые ноды добавляем, но старый ответ не должен перезаписать новые статусы
+  if (patch.runId !== undefined && meta.runId !== undefined && patch.runId < meta.runId) return next;
+
+  if (patch.sources && patch.investigationStatus) {
+    return {
+      ...next,
+      meta: {
+        ...meta,
+        sources: patch.sources,
+        runId: patch.runId ?? meta.runId,
+        investigationStatus: patch.investigationStatus,
+        cases: meta.cases?.map((c) => c.id === meta.investigationId
+          ? { ...c, status: patch.investigationStatus! }
+          : c),
+      },
+    };
+  }
+
+  // Демо не обращается к бэку, поэтому использует собственные статусы
   const received = patch.status;
-  next = withSourceStatus(
-    next,
-    source,
-    empty
-      ? { ok: false, message: 'crt.sh снова не вернул поддомены', ms }
-      : received
-        ? { ...received, ms: received.ms ?? ms }
-        : { ok: true, ms }
-  );
-
-  // та же ручка могла прогнать HTTP-проверку новых поддоменов
+  next = withSourceStatus(next, source, received ? { ...received, ms: received.ms ?? ms } : { ok: true, ms });
   if (patch.probe && source !== 'probe_http') next = withSourceStatus(next, 'probe_http', patch.probe);
   return next;
 }

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="340" viewBox="0 0 1200 340" role="img" aria-labelledby="title description">
-  <title id="title">LAIN - Domain intelligence and investigations</title>
+  <title id="title">NODIN - Domain intelligence and investigations</title>
   <desc id="description">Dark terminal-inspired illustration of two domain cases connected by a red thread through a shared network node</desc>
   <defs>
     <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
@@ -30,8 +30,8 @@
   </g>
 
   <g font-family="DejaVu Sans Mono, Consolas, monospace">
-    <text x="54" y="62" fill="#ff8b5c" font-size="15" font-weight="600" letter-spacing="3">[ LAIN // LOCAL OSINT ]</text>
-    <text x="48" y="162" fill="#e1eaf2" font-size="108" font-weight="700" letter-spacing="-8">LAIN<tspan fill="#f05b64">_</tspan></text>
+    <text x="54" y="62" fill="#ff8b5c" font-size="15" font-weight="600" letter-spacing="3">[ NODIN // LOCAL OSINT ]</text>
+    <text x="48" y="162" fill="#e1eaf2" font-size="96" font-weight="700" letter-spacing="-8">NODIN<tspan fill="#f05b64">_</tspan></text>
     <path d="M54 187H438" stroke="#394754"/>
     <text x="54" y="224" fill="#d2dde4" font-size="23" font-weight="600">Follow the evidence</text>
     <text x="54" y="257" fill="#8396a7" font-size="15">Investigate domains / map infrastructure</text>

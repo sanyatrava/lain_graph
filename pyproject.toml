@@ -1,7 +1,7 @@
 [project]
-name = "lain"
+name = "nodin"
 version = "0.1.0"
-description = "Add your description here"
+description = "Local OSINT workspace for domain investigations"
 readme = "README.md"
 authors = [
     { name = "Fenxozepxm2", email = "rip2046@mail.ru" }
@@ -24,7 +24,7 @@ dependencies = [
 ]
 
 [project.scripts]
-lain = "__main__:main"
+nodin = "backend.__main__:main"
 
 [tool.uv]
 package = true

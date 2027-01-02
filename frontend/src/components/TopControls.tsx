@@ -19,10 +19,10 @@ const box: React.CSSProperties = {
   alignItems: 'center',
   gap: 4,
   padding: 4,
-  borderRadius: 10,
-  background: 'rgba(21,26,33,0.92)',
+  borderRadius: 3,
+  background: 'rgba(16,22,28,0.96)',
   border: `1px solid ${THEME.border}`,
-  backdropFilter: 'blur(6px)',
+  boxShadow: '0 4px 20px #0005',
 };
 
 function ToolBtn({ icon, title, onClick }: { icon: IconName; title: string; onClick: () => void }) {
@@ -36,7 +36,7 @@ function ToolBtn({ icon, title, onClick }: { icon: IconName; title: string; onCl
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        borderRadius: 7,
+        borderRadius: 3,
         border: 'none',
         background: 'transparent',
         color: '#aab4c3',
@@ -52,7 +52,7 @@ function ToolBtn({ icon, title, onClick }: { icon: IconName; title: string; onCl
 export function TopControls({ mode, onMode, onFit, onZoomIn, onZoomOut, onExpandAll, onCollapseAll }: Props) {
   const modes: { key: LayoutMode; icon: IconName; label: string; hint: string }[] = [
     { key: 'tree', icon: 'tree', label: 'Древо', hint: 'От домена вниз по группам' },
-    { key: 'cloud', icon: 'cloud', label: 'Облака', hint: 'Каждая группа это отдельное облако вокруг своего узла' },
+    { key: 'cloud', icon: 'cloud', label: 'Облака', hint: 'Радиальные группы с компактными кольцами' },
   ];
 
   return (
@@ -64,6 +64,7 @@ export function TopControls({ mode, onMode, onFit, onZoomIn, onZoomOut, onExpand
             <button
               key={m.key}
               onClick={() => onMode(m.key)}
+              aria-pressed={active}
               title={m.hint}
               style={{
                 height: 30,
@@ -71,7 +72,7 @@ export function TopControls({ mode, onMode, onFit, onZoomIn, onZoomOut, onExpand
                 alignItems: 'center',
                 gap: 7,
                 padding: '0 12px',
-                borderRadius: 7,
+                borderRadius: 3,
                 cursor: 'pointer',
                 fontSize: 13,
                 fontFamily: 'inherit',

@@ -1,7 +1,8 @@
-"""Разбор почтовых DNS-записей и SPF."""
+"""Разбор почтовых DNS-записей и SPF"""
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 from typing import Any
 
@@ -9,7 +10,7 @@ from .resolver import create_resolver, query_records, resolve_ip_addresses
 
 
 def parse_spf_record(record: str) -> dict[str, Any]:
-    """Разбирает основные SPF-механизмы без рекурсивного раскрытия include."""
+    """Разбирает основные SPF-механизмы без рекурсивного раскрытия include"""
     mechanisms: list[dict[str, str]] = []
     for token in record.split():
         if token.lower() == "v=spf1":
@@ -59,8 +60,24 @@ def parse_spf_record(record: str) -> dict[str, Any]:
 async def discover_mail(domain: str) -> dict[str, Any]:
     resolver = create_resolver()
 
-    mx_raw = await query_records(domain, "MX", resolver)
-    txt_raw = await query_records(domain, "TXT", resolver)
+    errors: dict[str, str] = {}
+    results = await asyncio.gather(
+        query_records(domain, "MX", resolver),
+        query_records(domain, "TXT", resolver),
+        return_exceptions=True,
+    )
+    records = {}
+    for record_type, result in zip(("MX", "TXT"), results):
+        if isinstance(result, asyncio.CancelledError):
+            raise result
+        if isinstance(result, Exception):
+            errors[record_type] = f"{type(result).__name__}: {result}"
+            records[record_type] = []
+        else:
+            records[record_type] = result
+
+    mx_raw = records["MX"]
+    txt_raw = records["TXT"]
 
     mx_records = []
     for value in mx_raw:
@@ -68,7 +85,10 @@ async def discover_mail(domain: str) -> dict[str, Any]:
         parts = value.split()
         if len(parts) >= 2:
             host = parts[-1].rstrip(".")
-            ips = await resolve_ip_addresses(host, resolver)
+            # Null MX означает, что домен не принимает почту
+            if not host:
+                continue
+            ips = await resolve_ip_addresses(host, resolver, errors)
             mx_records.append({
                 "host": host,
                 "preference": int(parts[0]) if parts[0].isdigit() else None,
@@ -84,4 +104,5 @@ async def discover_mail(domain: str) -> dict[str, Any]:
         "mx": mx_records,
         "spf": spf_records,
         "txt": txt_raw,
+        "errors": errors,
     }

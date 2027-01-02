@@ -1,19 +1,17 @@
+from itertools import batched
 from typing import Any
 
-from rich.console import Console
-from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import func
 
 from services.repository.models import Relationship
 
-console = Console() 
 
 class RelationshipsRepo:
     def __init__(self, session: AsyncSession):
         self.session = session
-        
+
     async def insert_links(
         self,
         links: list[dict[str, Any]],
@@ -23,7 +21,7 @@ class RelationshipsRepo:
         """
         Принимает список связей [{'source': 'github.com', 'target': '140.82.121.3', 'label': 'A'}, ...]
         и словарь маппинга {value: entity_id}
-        Возвращает список ID созданных/обновленных связей 
+        Возвращает список ID созданных/обновленных связей
         """
         if not links or not mapped_rows:
             return []
@@ -56,20 +54,19 @@ class RelationshipsRepo:
         if not unique_rels:
             return []
 
-        # массовый UPSERT по составному ограничению uq_rel_source_target_type
-        stmt = pg_insert(Relationship).values(list(unique_rels.values()))
-        upsert_stmt = stmt.on_conflict_do_update(
-            constraint="uq_rel_source_target_type",
-            set_={
-                "meta_info": stmt.excluded.meta_info,
-                "updated_at": func.now(),
-            },
-        ).returning(Relationship.id)
+        ids = []
+        rows = [unique_rels[key] for key in sorted(unique_rels)]
+        # UPSERT по составному ограничению uq_rel_source_target_type
+        for batch in batched(rows, 1000):
+            stmt = pg_insert(Relationship).values(list(batch))
+            upsert_stmt = stmt.on_conflict_do_update(
+                constraint="uq_rel_source_target_type",
+                set_={
+                    "meta_info": stmt.excluded.meta_info,
+                    "updated_at": func.now(),
+                },
+            ).returning(Relationship.id)
+            result = await self.session.execute(upsert_stmt)
+            ids.extend(int(row_id) for row_id in result.scalars().all())
 
-
-        result = await self.session.execute(upsert_stmt)
-        return [int(row_id) for row_id in result.scalars().all()]
-
-
-
-
+        return ids

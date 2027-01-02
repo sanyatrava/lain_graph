@@ -145,32 +145,28 @@ export function drawScene(ctx: CanvasRenderingContext2D, p: DrawParams): DrawRes
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = THEME.canvas;
   ctx.fillRect(0, 0, w, h);
-  ctx.strokeStyle = 'rgba(126,145,168,0.055)';
-  ctx.lineWidth = 1;
-  const grid = 44;
-  for (let x = (cam.x % grid + grid) % grid; x < w; x += grid) {
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, h);
-    ctx.stroke();
+  const grid = mode === 'cloud' ? 32 : 44;
+  ctx.fillStyle = 'rgba(127,153,176,0.12)';
+  const startX = (cam.x % grid + grid) % grid;
+  const startY = (cam.y % grid + grid) % grid;
+  for (let x = startX; x < w; x += grid) {
+    for (let y = startY; y < h; y += grid) ctx.fillRect(x, y, 1, 1);
   }
-  for (let y = (cam.y % grid + grid) % grid; y < h; y += grid) {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(w, y);
-    ctx.stroke();
-  }
-  const vignette = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.12, w / 2, h / 2, Math.max(w, h) * 0.78);
-  vignette.addColorStop(0, 'rgba(0,0,0,0)');
-  vignette.addColorStop(1, 'rgba(0,0,0,0.28)');
-  ctx.fillStyle = vignette;
-  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = 'rgba(112,139,160,0.035)';
+  ctx.beginPath();
+  for (let x = startX; x < w; x += grid * 4) { ctx.moveTo(x, 0); ctx.lineTo(x, h); }
+  for (let y = startY; y < h; y += grid * 4) { ctx.moveTo(0, y); ctx.lineTo(w, y); }
+  ctx.stroke();
   if (!layout) return { selected: null };
 
   const curved = mode === 'tree';
   const rn = (id: string): RNode | undefined => scene.nodes.get(id);
   const colorOf = (id: string): string => getGroup(model.nodes.get(id)?.group ?? '').color;
   const rootSet = new Set(model.roots);
+  const onScreen = (x: number, y: number, margin = 30): boolean => {
+    const sx = x * cam.k + cam.x, sy = y * cam.k + cam.y;
+    return sx >= -margin && sx <= w + margin && sy >= -margin && sy <= h + margin;
+  };
 
   ctx.save();
   ctx.translate(cam.x, cam.y);
@@ -185,12 +181,13 @@ export function drawScene(ctx: CanvasRenderingContext2D, p: DrawParams): DrawRes
       const origin = layout.pos.get(c.id)!;
       const cx = hub.x + c.x - origin.x;
       const cy = hub.y + c.y - origin.y;
+      if (!onScreen(cx, cy, c.r * cam.k + 8)) continue;
       const color = colorOf(c.id);
       const isRootCloud = rootSet.has(c.id);
       const strength = Math.min(1, Math.log10(c.n + 1) / 2.4) * (isRootCloud ? 0.45 : 1);
       const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, c.r);
-      g.addColorStop(0, rgba(color, 0.05 + 0.14 * strength));
-      g.addColorStop(0.65, rgba(color, 0.03 + 0.06 * strength));
+      g.addColorStop(0, rgba(color, 0.025 + 0.075 * strength));
+      g.addColorStop(0.65, rgba(color, 0.016 + 0.035 * strength));
       g.addColorStop(1, rgba(color, 0));
       ctx.globalAlpha = hub.a;
       traceCloud(ctx, cx, cy, c.r, c.id);
@@ -199,8 +196,8 @@ export function drawScene(ctx: CanvasRenderingContext2D, p: DrawParams): DrawRes
       ctx.save();
       if (!isRootCloud) {
         ctx.lineWidth = 1 / cam.k;
-        ctx.strokeStyle = rgba(color, 0.1 + 0.1 * strength);
-        ctx.setLineDash([5 / cam.k, 8 / cam.k]);
+        ctx.strokeStyle = rgba(color, 0.05 + 0.09 * strength);
+        ctx.setLineDash([2 / cam.k, 8 / cam.k]);
         ctx.stroke();
       }
       ctx.restore();
@@ -216,7 +213,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, p: DrawParams): DrawRes
     if (!a || !b) continue;
     const alpha = Math.min(a.a, b.a);
     if (alpha < 0.03) continue;
-    ctx.strokeStyle = rgba(colorOf(e.to), 0.49 * alpha);
+    ctx.strokeStyle = rgba(colorOf(e.to), (mode === "cloud" ? 0.28 : 0.47) * alpha);
     ctx.beginPath();
     tracePath(ctx, a.x, a.y, b.x, b.y, curved);
     ctx.stroke();
@@ -277,8 +274,16 @@ export function drawScene(ctx: CanvasRenderingContext2D, p: DrawParams): DrawRes
     const bx = b.x - side * ((mb?.w ?? 12) / 2 + 3);
     ctx.beginPath();
     if ((bx - ax) * side > 0) {
-      // Нити входят в боковые грани карточек, оставляя свободным текст
-      tracePath(ctx, ax, a.y, bx, b.y, true);
+      // Сначала выводим нить горизонтально из дела в свободную центральную полосу
+      const portA = mode === 'cloud' ? layout.casePorts.get(a.id) : undefined;
+      const portB = mode === 'cloud' ? layout.casePorts.get(b.id) : undefined;
+      const x1 = portA === undefined ? ax : Math.max(0, Math.min(Math.abs(bx - ax), (portA - (layout.pos.get(a.id)?.x ?? a.x) + a.x - ax) * side)) * side + ax;
+      const x2 = portB === undefined ? bx : bx - Math.max(0, Math.min(Math.abs(bx - x1), (bx - (portB - (layout.pos.get(b.id)?.x ?? b.x) + b.x)) * side)) * side;
+      ctx.moveTo(ax, a.y);
+      ctx.lineTo(x1, a.y);
+      const mid = (x1 + x2) / 2;
+      ctx.bezierCurveTo(mid, a.y, mid, b.y, x2, b.y);
+      ctx.lineTo(bx, b.y);
     } else {
       const vertical = b.y >= a.y ? 1 : -1;
       const ay = a.y + vertical * ((ma?.h ?? 12) / 2 + 3);
@@ -333,13 +338,38 @@ export function drawScene(ctx: CanvasRenderingContext2D, p: DrawParams): DrawRes
     }
   }
 
-  /* точки */
+  /* Точки: режим облаков показывает компактные кольца и выделенные центры групп */
   scene.nodes.forEach((r) => {
     const m = metrics.get(r.id);
-    if (!m || m.pill) return;
-    const s = m.r / 0.24;
+    const n = model.nodes.get(r.id);
+    if (!m || !n || m.pill || r.a < 0.03 || !onScreen(r.x, r.y)) return;
+    const color = colorOf(r.id);
     ctx.globalAlpha = r.a;
-    ctx.drawImage(spriteFor(colorOf(r.id)), r.x - s / 2, r.y - s / 2, s, s);
+    if (mode === 'cloud') {
+      const hub = n.kind === 'group';
+      const rad = Math.max(m.r, 2.4 / cam.k);
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, rad, 0, Math.PI * 2);
+      ctx.fillStyle = hub ? rgba(color, 0.12) : THEME.raised;
+      ctx.fill();
+      ctx.lineWidth = (hub ? 1.65 : 0.85) / cam.k;
+      ctx.strokeStyle = rgba(color, hub ? 0.90 : 0.65);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, Math.max(hub ? rad * 0.38 : rad * 0.34, 1.0 / cam.k), 0, Math.PI * 2);
+      ctx.fillStyle = rgba(color, hub ? 0.96 : 0.88);
+      ctx.fill();
+      if (hub && cam.k >= 0.25) {
+        ctx.beginPath();
+        ctx.arc(r.x, r.y, rad + 4, 0, Math.PI * 2);
+        ctx.strokeStyle = rgba(color, 0.24);
+        ctx.lineWidth = 0.8 / cam.k;
+        ctx.stroke();
+      }
+    } else {
+      const size = m.r / 0.24;
+      ctx.drawImage(spriteFor(color), r.x - size / 2, r.y - size / 2, size, size);
+    }
   });
   ctx.globalAlpha = 1;
 
@@ -366,7 +396,8 @@ export function drawScene(ctx: CanvasRenderingContext2D, p: DrawParams): DrawRes
   scene.nodes.forEach((r) => {
     const m = metrics.get(r.id);
     const n = model.nodes.get(r.id);
-    if (!m || !n || m.pill || n.children.length === 0 || r.a < 0.4) return;
+    if (!m || !n || m.pill || n.children.length === 0 || r.a < 0.4 || !onScreen(r.x, r.y)) return;
+    if (mode === "cloud" && (n.kind === "group" || (cam.k < 0.55 && r.id !== hoverId && r.id !== selectedId))) return;
     const bc = badgeCenter(r, m);
     const open = expanded.has(r.id);
     ctx.globalAlpha = r.a;
@@ -395,7 +426,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, p: DrawParams): DrawRes
   scene.nodes.forEach((r) => {
     const m = metrics.get(r.id);
     const n = model.nodes.get(r.id);
-    if (!m || !n || !m.pill) return;
+    if (!m || !n || !m.pill || !onScreen(r.x, r.y, m.w * cam.k / 2 + 25)) return;
     const color = n.shared ? THEME.thread : colorOf(r.id);
     const isRoot = rootSet.has(r.id);
     const left = r.x - m.w / 2;
@@ -404,9 +435,9 @@ export function drawScene(ctx: CanvasRenderingContext2D, p: DrawParams): DrawRes
 
     if (isRoot || n.shared) {
       ctx.shadowColor = rgba(color, 0.65);
-      ctx.shadowBlur = 18;
+      ctx.shadowBlur = 10;
     }
-    roundRect(ctx, left, top, m.w, m.h, n.shared ? 5 : m.h / 2);
+    roundRect(ctx, left, top, m.w, m.h, n.shared || isRoot ? 4 : 7);
     ctx.fillStyle = n.shared ? '#23151b' : 'rgba(21,26,33,0.97)';
     ctx.fill();
     ctx.shadowBlur = 0;
@@ -458,7 +489,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, p: DrawParams): DrawRes
     const tw = textWidth(m.text, 11);
     const rad = Math.max(m.r * cam.k, 3);
     let rect: Rect;
-    if (mode === 'tree') {
+    if (mode === 'tree' || model.nodes.get(id)?.kind === 'group') {
       rect = { x: sx - tw / 2 - 2, y: sy + rad + 3, w: tw + 4, h: 14 };
     } else {
       // подпись уходит от центра своего облака
@@ -470,7 +501,18 @@ export function drawScene(ctx: CanvasRenderingContext2D, p: DrawParams): DrawRes
           ? { x: sx + rad + 4, y: sy - 7, w: tw + 4, h: 14 }
           : { x: sx - rad - 4 - tw - 4, y: sy - 7, w: tw + 4, h: 14 };
     }
-    if (!forced && overlaps(rect, placed)) return;
+    if (!forced && overlaps(rect, placed)) {
+      if (mode !== 'cloud' || model.nodes.get(id)?.kind !== 'group') return;
+      // Название группы важнее подписи отдельной точки, пробуем соседнюю сторону
+      const candidates = [
+        { ...rect, y: sy - rad - 17 },
+        { ...rect, x: sx + rad + 4, y: sy - 7 },
+        { ...rect, x: sx - rad - tw - 8, y: sy - 7 },
+      ];
+      const next = candidates.find((candidate) => !overlaps(candidate, placed));
+      if (!next) return;
+      rect = next;
+    }
 
     placed.push(rect);
     drawn.add(id);
@@ -478,7 +520,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, p: DrawParams): DrawRes
     ctx.lineWidth = 3;
     ctx.strokeStyle = 'rgba(14,17,21,0.95)';
     ctx.strokeText(m.text, rect.x + 2, rect.y + 1);
-    ctx.fillStyle = forced ? '#ffffff' : '#aeb8c4';
+    ctx.fillStyle = forced ? '#ffffff' : model.nodes.get(id)?.kind === "group" ? colorOf(id) : '#aeb8c4';
     ctx.fillText(m.text, rect.x + 2, rect.y + 1);
   };
 
@@ -512,7 +554,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, p: DrawParams): DrawRes
     for (const [id, r] of scene.nodes) {
       const n = model.nodes.get(id);
       const m = metrics.get(id);
-      if (n?.kind !== 'group' || !m || r.a < 0.5 || cam.k * m.fs >= 6) continue;
+      if (n?.kind !== 'group' || !m || !m.pill || r.a < 0.5 || cam.k * m.fs >= 6) continue;
       const sx = r.x * cam.k + cam.x;
       const sy = r.y * cam.k + cam.y;
       if (sx < -120 || sx > w + 120 || sy < -20 || sy > h + 20) continue;
@@ -530,8 +572,12 @@ export function drawScene(ctx: CanvasRenderingContext2D, p: DrawParams): DrawRes
     ctx.font = `11px ${FONT}`;
   }
 
-  if (cam.k >= 0.3) {
-    let budget = cam.k < 0.45 ? 90 : cam.k < 0.75 ? 180 : 320;
+  if (mode === "cloud") {
+    for (const id of layout.labelOrder) if (model.nodes.get(id)?.kind === "group") labelFor(id, false);
+  }
+
+  if (cam.k >= (mode === "cloud" ? 0.65 : 0.3)) {
+    let budget = mode === "cloud" ? (cam.k < 1 ? 80 : 180) : cam.k < 0.45 ? 90 : cam.k < 0.75 ? 180 : 320;
     for (const id of layout.labelOrder) {
       if (budget <= 0) break;
       if (drawn.has(id)) continue;

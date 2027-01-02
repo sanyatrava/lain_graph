@@ -32,6 +32,23 @@ export interface SavedCase {
   createdAt: string;
   updatedAt?: string;
   entities?: number;
+  title?: string;
+  notes?: string;
+}
+
+export interface InvestigationRun {
+  id: number;
+  status: string;
+  startedAt: string;
+  finishedAt?: string;
+  sources: Record<string, SourceStatus>;
+}
+
+export interface ReverseSearchResult {
+  query: string;
+  kind: 'org' | 'email';
+  cases: SavedCase[];
+  evidence: RawNode[];
 }
 
 export interface CaseConnection {
@@ -44,6 +61,7 @@ export interface GraphMeta {
   sources: Record<string, SourceStatus>;
   counts?: { entities: number; relationships: number; ips: number };
   investigationId?: number;
+  investigationStatus?: string;
   runId?: number;
   cases?: SavedCase[];
 }
@@ -62,6 +80,9 @@ export interface GraphPatch {
   probe?: SourceStatus;
   /** Статус самого повторённого источника */
   status?: SourceStatus;
+  investigationStatus?: string;
+  sources?: Record<string, SourceStatus>;
+  runId?: number;
 }
 
 /* ───────────── Модель графа ───────────── */

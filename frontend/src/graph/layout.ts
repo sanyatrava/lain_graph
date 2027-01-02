@@ -12,6 +12,8 @@ export interface LayoutResult {
   pos: Map<string, Point>;
   /** Облака (только в режиме «Облака»): нужны, чтобы нарисовать их свечение */
   clouds: Cloud[];
+  /** Точка входа дела в центральную полосу красных нитей */
+  casePorts: Map<string, number>;
   metrics: Map<string, Metrics>;
   bounds: Bounds;
   /** Порядок, в котором узлам выдаются подписи: сначала самые важные */
@@ -20,9 +22,10 @@ export interface LayoutResult {
 
 // Домены стоят корнями к центру, ветки направлены наружу
 // В средней полосе остаются только общие сущности и красные нити
-function layoutCases(model: Model, pos: Map<string, Point>, clouds: Cloud[], metrics: Map<string, Metrics>, mode: LayoutMode): void {
+function layoutCases(model: Model, pos: Map<string, Point>, clouds: Cloud[], metrics: Map<string, Metrics>, mode: LayoutMode): Map<string, number> {
   const junctions = [...model.shared.keys()].filter((id) => !pos.has(id));
-  if (model.roots.length < 2 && !junctions.length) return;
+  const ports = new Map<string, number>();
+  if (model.roots.length < 2 && !junctions.length) return ports;
 
   const leftRoots = new Set(model.roots.filter((_, i) => i % 2 === 0));
   if (mode === 'tree') {
@@ -52,7 +55,7 @@ function layoutCases(model: Model, pos: Map<string, Point>, clouds: Cloud[], met
   for (const c of clouds) include(c.id, c.x, c.y, c.r, c.r);
 
   const cols = Math.min(3, Math.max(1, Math.ceil(junctions.length / 16)));
-  const cardW = Math.max(120, ...junctions.map((id) => metrics.get(id)!.w)) + 24;
+  const cardW = junctions.reduce((max, id) => Math.max(max, metrics.get(id)!.w), 120) + 24;
   const lane = junctions.length ? cardW * cols + 140 : 96;
   const shift = new Map<string, Point>();
   let bottom = 0;
@@ -64,6 +67,7 @@ function layoutCases(model: Model, pos: Map<string, Point>, clouds: Cloud[], met
     pair.forEach((root, j) => {
       const b = bounds.get(root)!;
       shift.set(root, { x: j === 0 ? -lane / 2 - b.maxX : lane / 2 - b.minX, y: y - pos.get(root)!.y });
+      ports.set(root, j === 0 ? -lane / 2 + 8 : lane / 2 - 8);
     });
     bottom = y + below;
   }
@@ -106,6 +110,7 @@ function layoutCases(model: Model, pos: Map<string, Point>, clouds: Cloud[], met
       }
     }
   }
+  return ports;
 }
 
 /**
@@ -125,7 +130,7 @@ export function computeLayout(
   visible.forEach((id) => {
     const n = model.nodes.get(id);
     if (!n) return;
-    const m = nodeMetrics(n, rootSet.has(id));
+    const m = nodeMetrics(n, rootSet.has(id), mode);
     metrics.set(id, m);
     metricsCache.set(id, m);
   });
@@ -140,7 +145,7 @@ export function computeLayout(
     pos = layoutTree(model, kids, metrics);
   }
 
-  layoutCases(model, pos, clouds, metrics, mode);
+  const casePorts = layoutCases(model, pos, clouds, metrics, mode);
 
   let minX = Infinity;
   let minY = Infinity;
@@ -180,5 +185,5 @@ export function computeLayout(
       return (model.nodes.get(a)?.depth ?? 0) - (model.nodes.get(b)?.depth ?? 0);
     });
 
-  return { visible, kids, pos, clouds, metrics, bounds: { minX, minY, maxX, maxY }, labelOrder };
+  return { visible, kids, pos, clouds, casePorts, metrics, bounds: { minX, minY, maxX, maxY }, labelOrder };
 }

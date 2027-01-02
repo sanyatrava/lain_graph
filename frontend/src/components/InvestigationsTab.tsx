@@ -27,7 +27,7 @@ export function InvestigationsTab({ status, onStart, onDemo }: Props) {
 
   return (
     <div style={{ fontFamily: FONT, fontSize: 13, color: THEME.text }}>
-      <div style={{ margin: '12px', padding: 10, borderRadius: 8, border: `1px solid ${THEME.border}`, background: THEME.raised }}>
+      <div style={{ margin: '12px', padding: 10, borderRadius: 3, border: `1px solid ${THEME.border}`, background: THEME.raised }}>
         <div style={{ display: 'flex', gap: 7 }}>
           <input
             value={domain}
@@ -37,18 +37,18 @@ export function InvestigationsTab({ status, onStart, onDemo }: Props) {
             }}
             placeholder="example.com"
             spellCheck={false}
-            style={{ flex: 1, minWidth: 0, height: 36, padding: '0 10px', borderRadius: 8, border: `1px solid ${THEME.border}`, background: THEME.bg, color: THEME.text, fontFamily: FONT, fontSize: 12.5 }}
+            style={{ flex: 1, minWidth: 0, height: 36, padding: '0 10px', borderRadius: 3, border: `1px solid ${THEME.border}`, background: THEME.bg, color: THEME.text, fontFamily: FONT, fontSize: 12.5 }}
           />
           <button
             onClick={() => void submit()}
             disabled={busy || !domain.trim()}
-            style={{ height: 36, padding: '0 11px', borderRadius: 8, border: 'none', background: THEME.accent, color: '#21140d', fontFamily: FONT, fontWeight: 700, cursor: busy ? 'wait' : 'pointer', opacity: busy || !domain.trim() ? 0.55 : 1 }}
+            style={{ height: 36, padding: '0 11px', borderRadius: 3, border: 'none', background: THEME.accent, color: '#21140d', fontFamily: FONT, fontWeight: 700, cursor: busy ? 'wait' : 'pointer', opacity: busy || !domain.trim() ? 0.55 : 1 }}
           >
             {busy ? <Icon name="refresh" size={14} spin /> : 'Начать'}
           </button>
         </div>
         {(message || statusMessage) && <div style={{ marginTop: 8, color: '#ff6b78', fontSize: 11.5, lineHeight: 1.4 }}>{message ?? statusMessage}</div>}
-        <button onClick={onDemo} style={{ marginTop: 9, padding: 0, border: 'none', background: 'transparent', color: THEME.dim, cursor: 'pointer', fontFamily: FONT, fontSize: 11.5 }}>Открыть демо-расследование</button>
+        <button onClick={onDemo} style={{ marginTop: 9, padding: '6px 0', border: 'none', background: 'transparent', color: THEME.accent, cursor: 'pointer', fontFamily: FONT, fontSize: 11.5 }}>[&gt;] Открыть демо-расследование</button>
       </div>
 
     </div>
