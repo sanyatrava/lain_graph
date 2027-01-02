@@ -211,6 +211,7 @@ export default function App() {
             visible={visible}
             selectedId={selectedId}
             onPick={reveal}
+            raw={raw}
           />
         </div>
       </aside>
