@@ -22,7 +22,7 @@ Nodin - локальное рабочее пространство для OSINT-
 Нужны только [Git](https://git-scm.com/downloads) и [Docker с Compose](https://docs.docker.com/compose/install/)
 
 ```bash
-git clone https://github.com/sanyatrava/Nodin.git
+git clone https://github.com/sanyatrava/Nodin.git nodin
 cd nodin
 docker compose up -d --build
 ```
